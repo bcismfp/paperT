@@ -1,0 +1,16 @@
+{
+  "name": "papert",
+  "private": true,
+  "packageManager": "pnpm@8.6.9",
+  "scripts": {
+    "dev:client": "pnpm --filter @papert/client dev:h5",
+    "dev:weapp": "pnpm --filter @papert/client dev:weapp",
+    "dev:worker": "py -3.12 -m pip install -e services/worker && py -3.12 -m papert_worker",
+    "build:contracts": "pnpm --filter @papert/contracts build",
+    "build:client": "pnpm --filter @papert/client build:h5",
+    "typecheck": "pnpm build:contracts && pnpm --filter @papert/contracts typecheck && pnpm --filter @papert/client typecheck"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.4"
+  }
+}

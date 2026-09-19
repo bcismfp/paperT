@@ -1,0 +1,24 @@
+.scientific-chart { width:100%; min-width:0; }
+.scientific-scroll { max-width:100%; overflow-x:auto; overflow-y:hidden; overscroll-behavior:contain; scrollbar-width:thin; }
+.scientific-frame { height:380px; position:relative; }
+.scientific-frame canvas,.scientific-frame taro-canvas-core { display:block; }
+.chart-height-compact .scientific-frame { height:320px; }
+.chart-height-large .scientific-frame { height:500px; }
+.is-expanded .scientific-frame { height:clamp(320px,52vh,640px); }
+.is-expanded .chart-height-compact .scientific-frame { height:clamp(320px,42vh,480px); }
+.is-expanded .chart-height-large .scientific-frame { height:clamp(440px,64vh,760px); }
+.scientific-legend { display:flex; gap:9px 18px; flex-wrap:wrap; max-height:100px; overflow:auto; padding:12px 0; color:#526b89; font-size:12px; }
+.scientific-legend > * { display:flex; align-items:center; gap:6px; max-width:100%; overflow-wrap:anywhere; }
+.scientific-legend > * > :first-child { width:9px; height:9px; border-radius:3px; flex:0 0 auto; }
+.scientific-summary { display:flex; flex-wrap:wrap; gap:8px; margin:10px 0; }
+.scientific-summary > * { padding:7px 10px; background:#eef4fc; border-radius:8px; color:#365c8e; font-size:12px; }
+.scientific-description { display:block; color:#6d819a; font-size:12px; line-height:1.8; }
+.scientific-detail { border:1px solid #c8dcf5; padding:10px 12px; border-radius:10px; background:#f3f8ff; color:#315887; font-size:12px; line-height:1.7; overflow-wrap:anywhere; }
+.scientific-options { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px; color:#68809b; margin-bottom:8px; }
+.scientific-options > taro-button-core,.scientific-options > button,.scientific-loadings > taro-button-core,.scientific-loadings > button { width:auto; margin:0; border:1px solid #d5e2f2; background:#fff; border-radius:8px; padding:6px 12px; font-size:12px; color:#446d9f; line-height:1.5; }
+.scientific-options .active { background:#e8f0ff; border-color:#94b7ef; color:#2563eb; }
+.scientific-options > *::after,.scientific-loadings > *::after { border:0; }
+.scientific-error { background:#fff7eb; border:1px solid #f2dfbf; border-radius:10px; padding:20px; color:#936323; font-size:13px; line-height:1.8; }
+.scientific-loadings { font-size:12px; line-height:1.8; color:#6a809b; margin-top:12px; }
+.scientific-loadings > text,.scientific-loadings > taro-text-core { display:block; padding:8px 0; }
+.loadings-row { display:grid; grid-template-columns:2fr 1fr 1fr; padding:7px 10px; border-bottom:1px solid #e6edf5; }

@@ -1,0 +1,13 @@
+node_modules/
+.swc/
+dist/
+apps/client/dist/
+packages/contracts/dist/
+*.egg-info/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+coverage/
+.DS_Store

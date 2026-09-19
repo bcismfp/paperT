@@ -1,0 +1,38 @@
+{
+  "name": "@papert/client",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev:h5": "pnpm --filter @papert/contracts build && taro build --type h5 --watch",
+    "dev:weapp": "pnpm --filter @papert/contracts build && taro build --type weapp --watch",
+    "build:h5": "pnpm --filter @papert/contracts build && taro build --type h5",
+    "build:weapp": "pnpm --filter @papert/contracts build && taro build --type weapp",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@papert/contracts": "workspace:*",
+    "@tarojs/components": "^4.1.6",
+    "@tarojs/react": "^4.1.6",
+    "@tarojs/runtime": "^4.1.6",
+    "@tarojs/taro": "^4.1.6",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "@babel/preset-react": "^7.25.9",
+    "@babel/preset-typescript": "^7.26.0",
+    "@pmmmwh/react-refresh-webpack-plugin": "^0.6.3",
+    "@tarojs/cli": "^4.1.6",
+    "@tarojs/plugin-framework-react": "^4.1.6",
+    "@tarojs/plugin-platform-h5": "^4.1.6",
+    "@tarojs/plugin-platform-weapp": "^4.1.6",
+    "@tarojs/shared": "^4.1.6",
+    "@tarojs/webpack5-runner": "^4.1.6",
+    "@types/node": "^22.10.1",
+    "@types/react": "^18.3.5",
+    "@types/react-dom": "^18.3.0",
+    "babel-preset-taro": "^4.1.6",
+    "typescript": "^5.5.4"
+  }
+}
