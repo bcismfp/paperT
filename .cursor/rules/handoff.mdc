@@ -1,0 +1,13 @@
+---
+description: 仅在用户明确要求切换/交接时读写 handoff
+alwaysApply: true
+---
+
+用户没说切换、交接、切到 Cursor/Codex 时，不要读或写 `.agents/handoff.md`。说了再按 `AGENTS.md` 做一次。
+
+判定边界：
+- “切换到/从 Cursor/Codex”“交接”“接手”“继续上一边的工作”或明确要求读取/更新交接状态，才触发交接。
+- “读/看/检查 Cursor 的改动”“比较 diff”“检查代码”只检查工作区和代码，不触发交接。
+- 有歧义时按不触发处理，并说明没有读取交接文件。
+
+触发后严格按 `AGENTS.md` 的顺序执行：接手先读一次 handoff；切走先读一次旧 handoff，再覆盖写入精简状态并保留、去重可回查地址。
