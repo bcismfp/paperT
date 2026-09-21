@@ -88,9 +88,9 @@ export function ScientificChart({kind,data,colors,styleConfig,positiveValue,onPo
         <Canvas key={`${size.width}-${size.height}-${dpr}`} id={id} canvasId={id} width={`${Math.round(size.width*dpr)}`} height={`${Math.round(size.height*dpr)}`} style={{width:`${size.width}px`,height:`${size.height}px`}} onTouchEnd={event=>{if(Taro.getEnv()===Taro.ENV_TYPE.WEB)return;const point=event.changedTouches[0];if(point)pick(point.x,point.y)}}/>
       </View>
     </View>
-    {!!scene.legend.length&&<View className='scientific-legend'>{scene.legend.map((entry,i)=><View key={`${entry.name}-${i}`}><View style={{background:entry.color}}/><Text>{entry.name}</Text></View>)}</View>}
+    {!!scene.legend.length&&<View className='scientific-legend'>{scene.legend.map((entry,i)=><View className='scientific-legend-item' key={`${entry.name}-${i}`}><View className='scientific-swatch' style={{background:entry.color}}/><Text>{entry.name}</Text></View>)}</View>}
     {detail&&<View className='scientific-detail' aria-live='polite'>{detail}</View>}
-    {!!scene.summary.length&&<View className='scientific-summary'>{scene.summary.map(s=><Text key={s}>{s}</Text>)}</View>}
+    {!!scene.summary.length&&<View className='scientific-summary'>{scene.summary.map(s=><Text className='scientific-summary-item' key={s}>{s}</Text>)}</View>}
     <Text className='scientific-description'>{scene.description}</Text>
     {pca&&!pca.error&&<View className='scientific-loadings'><Button onClick={()=>setShowLoadings(v=>!v)}>{showLoadings?'收起':'查看'}主成分系数</Button>{showLoadings&&<><Text>以下系数乘以标准化后的指标并求和得到主成分坐标；正负号可以整体翻转而不改变结果。</Text><View className='loadings-row'><Text>指标</Text><Text>PC1</Text><Text>PC2</Text></View>{pca.loadings.map(l=><View className='loadings-row' key={l.feature}><Text>{l.feature}</Text><Text>{l.pc1.toFixed(3)}</Text><Text>{l.pc2.toFixed(3)}</Text></View>)}</>}</View>}
   </View>

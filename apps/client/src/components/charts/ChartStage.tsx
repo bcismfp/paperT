@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import Taro from '@tarojs/taro'
 import { Button, Text, View } from '@tarojs/components'
 import './chartExperience.scss'
 
-export function ChartStage({ children, title, hasData, stylePanel }: { children: ReactNode; title: string; hasData: boolean; stylePanel?: ReactNode }) {
-  const [expanded, setExpanded] = useState(false)
-  const [settings, setSettings] = useState(false)
-  const [zoom, setZoom] = useState(100)
+export function ChartStage({ children, title, hasData, stylePanel, expanded = false, onExpandChange, zoom = 100, onZoomChange, settings = false, onSettingsChange }: { children: ReactNode; title: string; hasData: boolean; stylePanel?: ReactNode; expanded?: boolean; onExpandChange?: (expanded: boolean) => void; zoom?: number; onZoomChange?: (zoom: number) => void; settings?: boolean; onSettingsChange?: (settings: boolean) => void }) {
   const root = useRef<HTMLElement | null>(null)
   const trigger = useRef<HTMLElement | null>(null)
+  let weapp = Taro.getEnv() === Taro.ENV_TYPE.WEAPP
   useEffect(() => {
     if (!expanded || typeof document === 'undefined') return
     const overflow = document.body.style.overflow
@@ -15,7 +14,7 @@ export function ChartStage({ children, title, hasData, stylePanel }: { children:
     const panel = root.current
     panel?.querySelector<HTMLElement>('.stage-close')?.focus()
     const keydown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { event.preventDefault(); setExpanded(false) }
+      if (event.key === 'Escape') { event.preventDefault(); onExpandChange?.(false) }
       if (event.key === 'Tab') {
         const items = Array.from(panel?.querySelectorAll<HTMLElement>('[tabindex="0"],button,input') ?? []).filter(el => el.getClientRects().length && !el.hasAttribute('disabled'))
         const first=items[0], last=items[items.length-1]
@@ -25,17 +24,27 @@ export function ChartStage({ children, title, hasData, stylePanel }: { children:
     }
     document.addEventListener('keydown',keydown)
     return () => { document.body.style.overflow=overflow; document.removeEventListener('keydown',keydown); trigger.current?.focus() }
-  },[expanded])
+  },[expanded, onExpandChange])
+  let openExpanded = () => {
+    onZoomChange?.(100)
+    onSettingsChange?.(false)
+    onExpandChange?.(true)
+    if (weapp) Taro.pageScrollTo({ scrollTop: 0, duration: 0 })
+    else if (typeof window !== 'undefined') window.scrollTo(0, 0)
+  }
+  let action = (className: string, onClick: () => void, label: string, active?: boolean) =>
+    <Button key={label} hoverClass='none' {...{tabIndex: 0}} className={`${className}${active ? ' active' : ''}`} onClick={onClick}>{label}</Button>
   return <View ref={root} className={`chart-stage ${expanded ? 'is-expanded' : ''}`} role={expanded ? 'dialog' : undefined} aria-modal={expanded || undefined} aria-label={expanded ? `${title} · 放大查看` : undefined}>
     <View className='chart-stage-bar'>
       <View className='stage-heading'><Text className='stage-eyebrow'>{expanded ? 'FOCUS VIEW' : 'LIVE CANVAS'}</Text><Text className='stage-title'>{expanded ? title : '图表预览'}</Text></View>
-      {expanded ? <View className='stage-actions'><View className='stage-zoom'><Text>画布宽度</Text>{[100,125,150,200].map(value => <Button {...{tabIndex: 0}} key={value} className={zoom===value?'active':''} onClick={()=>setZoom(value)}>{value}%</Button>)}</View><Button {...{tabIndex: 0}} className='stage-settings-toggle' onClick={()=>setSettings(v=>!v)}>{settings?'收起样式':'样式设置'}</Button><Button {...{tabIndex: 0}} className='stage-close' onClick={()=>setExpanded(false)}>退出放大 ×</Button></View> : <Button ref={trigger} {...{tabIndex: 0}} className='stage-open' disabled={!hasData || undefined} onClick={()=>{setZoom(100);setExpanded(true)}}>⛶ 放大查看</Button>}
+      {!weapp && <View className={`stage-actions${expanded ? '' : ' is-hidden'}`}><View className='stage-zoom'><Text>画布宽度</Text>{[100,125,150,200].map(value => action('zoom-btn', () => onZoomChange?.(value), `${value}%`, zoom===value))}</View>{action('stage-settings-toggle', () => onSettingsChange?.(!settings), settings?'收起样式':'样式设置')}{action('stage-close', () => onExpandChange?.(false), '退出放大 ×')}</View>}
+      {weapp ? <View ref={trigger} className={`stage-open${hasData ? '' : ' is-disabled'}`} hoverClass='none' onClick={() => { if (hasData) openExpanded() }}><Text>⛶ 放大查看</Text></View> : <Button ref={trigger} hoverClass='none' {...{tabIndex: 0}} className={`stage-open${expanded ? ' is-hidden' : ''}`} disabled={!hasData || undefined} onClick={openExpanded}>⛶ 放大查看</Button>}
     </View>
     <View className={`stage-body ${expanded && settings ? 'with-settings' : ''}`}>
       <View className='chart-stage-scroll'><View className='chart-stage-content' style={{width: expanded ? `${zoom}%` : '100%'}}>{children}</View></View>
       {expanded && settings && <View className='stage-settings'><Text className='stage-settings-title'>即时调整 · 修改自动保留</Text>{stylePanel}</View>}
     </View>
-    {expanded && <Text className='stage-footer'>超宽内容在画布内滚动 · 专业图点击查看数值 · 3D 拖动旋转 · Esc 退出</Text>}
+    {expanded && !weapp && <Text className='stage-footer'>超宽内容在画布内滚动 · 专业图点击查看数值 · 3D 拖动旋转 · Esc 退出</Text>}
   </View>
 }
 

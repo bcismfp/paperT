@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
-import Taro from '@tarojs/taro'
+import Taro, { useDidShow } from '@tarojs/taro'
 import { Button, Canvas, Input, Text, Textarea, View } from '@tarojs/components'
 import { type TaskKind } from '@papert/contracts'
 import * as XLSX from 'xlsx'
 import { Interactive3DChart } from '../../components/charts/Interactive3DChart'
+import { initialCamera, type Camera } from '../../components/charts/geometry3d'
+import { composeSpatialFigure, composeSpatialTripleFigure, paintSpatialShapes, spatialFigureToSvg, spatialKindOf } from '../../components/charts/spatialScene'
 import { chartDemos } from '../../components/charts/chartDemos'
 import { ScientificChart } from '../../components/charts/ScientificChart'
 import type { ScientificKind } from '../../components/charts/scientificScene'
 import { PageBackdrop } from '../../components/charts/PageBackdrop'
 import { ChartStage, PlayfulScene } from '../../components/charts/ChartStage'
+import { setChartExpandSession } from '../../components/charts/chartExpandSession'
 import { semanticPalettes, recommendPalette, categoryColors, valueColor, readableInk } from '../../components/charts/colorDesign'
 import './index.scss'
 
@@ -57,14 +60,14 @@ export type ChartType =
   | 'pareto'
   | 'polar'
 
-// 导出器目前覆盖具有稳定二维语义的图表。专业图表先在画布中正确呈现，
-// 不把它们错误地导出成默认柱状图；后续可为每类图表接入专用导出器。
+// 二维导出器覆盖具有稳定二维语义的图表。3D 使用专用场景导出器；
+// 其余专业图表先在画布中正确呈现，避免误导出成默认柱状图。
 const chartExportSupportedTypes: ChartType[] = [
   'bar', 'horizontal-bar', 'matrix', 'line', 'area', 'step', 'lollipop', 'boxplot',
   'scatter', 'bubble', 'histogram', 'dumbbell', 'correlation-heatmap',
   'pie', 'doughnut', 'funnel', 'gauge', 'waterfall', 'pareto', 'polar',
 ]
-type ChartExportFormat = 'svg' | 'png'
+type ChartExportFormat = 'svg' | 'png' | 'triple-svg' | 'triple-png'
 type ChartSort = 'original' | 'value-desc' | 'value-asc' | 'label-asc' | 'label-desc' | 'absolute-desc'
 
 const chartSortOptions: Array<{ id: ChartSort; label: string; hint: string }> = [
@@ -1520,6 +1523,33 @@ function downloadBlob(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
+function downloadSvgAsPng(svg: string, filename: string, width: number, height: number, onDone: (ok: boolean) => void) {
+  let image = new Image()
+  image.onload = () => {
+    let canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    let context = canvas.getContext('2d')
+    if (!context) {
+      onDone(false)
+      return
+    }
+    context.fillStyle = '#ffffff'
+    context.fillRect(0, 0, width, height)
+    context.drawImage(image, 0, 0, width, height)
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        onDone(false)
+        return
+      }
+      downloadBlob(blob, filename)
+      onDone(true)
+    }, 'image/png')
+  }
+  image.onerror = () => onDone(false)
+  image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+}
+
 function escapeAnalysisCsvCell(value: string | null | undefined) {
   const text = value ?? ''
   return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
@@ -1550,6 +1580,12 @@ function exportAnalysisCsv(data: AnalysisResult, filename: string, onMessage: (m
 
 function IndexPage() {
   const [backgroundEnabled, setBackgroundEnabled] = useState(() => { try { return Taro.getStorageSync('papert-background-motion') !== false } catch { return true } })
+  let [chartExpanded, setChartExpanded] = useState(false)
+  let [chartZoom, setChartZoom] = useState(100)
+  let [chartSettings, setChartSettings] = useState(false)
+  let [weappExpandOpen, setWeappExpandOpen] = useState(false)
+  let closeExpanded = () => { setChartExpanded(false); setChartZoom(100); setChartSettings(false) }
+  useDidShow(() => { setWeappExpandOpen(false) })
   const [mode, setMode] = useState<ToolMode>('chart')
   const [rocPositive, setRocPositive] = useState('')
   const [toolInputs, setToolInputs] = useState<Record<ToolMode, string>>({ chart: '', analysis: '', citation: '', 'document-check': '' })
@@ -1575,6 +1611,7 @@ function IndexPage() {
   const [chartFileLoading, setChartFileLoading] = useState(false)
   const [analysisFileLoading, setAnalysisFileLoading] = useState(false)
   const resultPanelRef = useRef<HTMLElement | null>(null)
+  const spatialViewRef = useRef<{ camera: Camera; seriesFilter: string | null }>({ camera: initialCamera, seriesFilter: null })
 
   const input = toolInputs[mode]
   const setToolInput = (targetMode: ToolMode, value: string) => {
@@ -1880,12 +1917,63 @@ function IndexPage() {
       setNotice('请先生成图表，再导出图片。')
       return
     }
-    if (!chartExportSupportedTypes.includes(chartType) || (chartType === 'bar' && chartStyle.dimension === '3d')) {
+    let spatialKind = spatialKindOf(chartType, chartStyle.dimension)
+    if (spatialKind) {
+      let triple = format === 'triple-svg' || format === 'triple-png'
+      let asPng = format === 'png' || format === 'triple-png'
+      let view = spatialViewRef.current
+      let colors = resolveCategoricalColors(sortedChartData, chartPalette)
+      let style = { showGrid: chartStyle.showGrid, showLabels: chartStyle.showLabels }
+      let figure = triple
+        ? composeSpatialTripleFigure(spatialKind, sortedChartData, colors, chartPalette.colors, style, view.seriesFilter)
+        : composeSpatialFigure(spatialKind, sortedChartData, view.camera, colors, chartPalette.colors, style, view.seriesFilter)
+      if (figure.error) {
+        setNotice(figure.error)
+        return
+      }
+      if (Taro.getEnv() === Taro.ENV_TYPE.WEAPP) {
+        if (!asPng) setNotice('小程序端使用 PNG 保存图片，已自动切换为高清 PNG。')
+        let compact = triple
+          ? composeSpatialTripleFigure(spatialKind, sortedChartData, colors, chartPalette.colors, style, view.seriesFilter, { panelWidth: 400, panelHeight: 480 })
+          : composeSpatialFigure(spatialKind, sortedChartData, view.camera, colors, chartPalette.colors, style, view.seriesFilter, { panelWidth: 1200, panelHeight: 560 })
+        let context = Taro.createCanvasContext(chartExportCanvasId)
+        paintSpatialShapes(context, compact.shapes)
+        context.draw(false, () => {
+          void Taro.canvasToTempFilePath({
+            canvasId: chartExportCanvasId,
+            x: 0,
+            y: 0,
+            width: Math.min(compact.width, 1200),
+            height: Math.min(compact.height, 720),
+            destWidth: Math.min(compact.width, 1200) * 2,
+            destHeight: Math.min(compact.height, 720) * 2,
+          }).then(({ tempFilePath }) => Taro.saveImageToPhotosAlbum({ filePath: tempFilePath }))
+        })
+        setNotice(triple ? '已保存三视图 PNG，可插入文档。' : '已保存当前视角 PNG。文档中无法旋转，请先调好角度。')
+        return
+      }
+      if (typeof document === 'undefined' || typeof URL === 'undefined') {
+        setNotice('当前端暂不支持直接下载，请改用浏览器或微信小程序端。')
+        return
+      }
+      let svg = spatialFigureToSvg(figure)
+      let filename = `papert-${chartType}-${triple ? 'views' : 'view'}`
+      if (!asPng) {
+        downloadBlob(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), `${filename}.svg`)
+        setNotice(triple ? '已导出正视、侧视、斜视三视图 SVG。Word：插入 → 图片，图下写图注。' : '已导出当前视角 SVG。Word：插入 → 图片；文档中无法旋转，请先调好角度。')
+        return
+      }
+      downloadSvgAsPng(svg, `${filename}.png`, figure.width * 2, figure.height * 2, (ok) => {
+        setNotice(ok ? (triple ? '已导出三视图 PNG，可直接插入 Word。' : '已导出当前视角 PNG。Word：插入 → 图片，图下写图注。') : 'PNG 导出失败，请改用 SVG。')
+      })
+      return
+    }
+    if (!chartExportSupportedTypes.includes(chartType)) {
       setNotice('当前图表已正确显示，但该专业图表暂未接入专用图片导出器，避免导出成错误的默认柱状图。')
       return
     }
     if (Taro.getEnv() === Taro.ENV_TYPE.WEAPP) {
-      if (format === 'svg') setNotice('小程序端使用 PNG 保存图片，已自动切换为高清 PNG。')
+      if (format === 'svg' || format === 'triple-svg') setNotice('小程序端使用 PNG 保存图片，已自动切换为高清 PNG。')
       exportChartToWeapp(sortedChartData, chartType, chartPalette)
       return
     }
@@ -1894,40 +1982,42 @@ function IndexPage() {
       return
     }
     const svg = buildChartSvg(sortedChartData, chartType, chartPalette)
-    if (format === 'svg') {
+    if (format === 'svg' || format === 'triple-svg') {
       downloadBlob(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), `papert-${chartType}-chart.svg`)
       setNotice('图表已导出为 SVG 图片，适合插入 Word 或继续编辑。')
       return
     }
-    const image = new Image()
-    image.onload = () => {
-      const canvas = document.createElement('canvas')
-      canvas.width = 2400
-      canvas.height = 1440
-      const context = canvas.getContext('2d')
-      if (!context) {
-        setNotice('PNG 导出失败，请改用 SVG。')
-        return
-      }
-      context.fillStyle = '#ffffff'
-      context.fillRect(0, 0, canvas.width, canvas.height)
-      context.drawImage(image, 0, 0, canvas.width, canvas.height)
-      canvas.toBlob((blob) => {
-        if (!blob) {
-          setNotice('PNG 导出失败，请改用 SVG。')
-          return
-        }
-        downloadBlob(blob, `papert-${chartType}-chart.png`)
-        setNotice('图表已导出为 PNG 图片。')
-      }, 'image/png')
-    }
-    image.onerror = () => setNotice('PNG 导出失败，请改用 SVG。')
-    image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+    downloadSvgAsPng(svg, `papert-${chartType}-chart.png`, 2400, 1440, (ok) => {
+      setNotice(ok ? '图表已导出为 PNG 图片。' : 'PNG 导出失败，请改用 SVG。')
+    })
   }
 
-  const renderChartToolbar = (styleOnly = false) => <ChartToolbar styleOnly={styleOnly} reversePalette={reversePalette} onReversePalette={() => setReversePalette(value => !value)} onLoadDemo={loadChartDemo} chartType={chartType} chartSort={chartSort} palette={chartPalette} paletteId={paletteId} customColors={customColors} customPalettes={customPalettes} customPaletteName={customPaletteName} hasData={chartData.length > 0 && chartExportSupportedTypes.includes(chartType) && !(chartType === 'bar' && chartStyle.dimension === '3d')} table={chartTable} mapping={chartMapping} styleConfig={chartStyle} onChange={changeChartType} onMappingChange={updateChartMapping} onStyleChange={(patch) => setChartStyle((current) => ({ ...current, ...patch }))} onSortChange={setChartSort} onPaletteChange={selectPalette} onCustomPaletteNameChange={setCustomPaletteName} onCustomColorChange={(index, color) => { setPaletteId('custom-draft'); setCustomColors((colors) => colors.map((value, colorIndex) => colorIndex === index ? color : value)) }} onSaveCustomPalette={saveCustomPalette} onDeleteCustomPalette={deleteCustomPalette} onExport={exportChart} />
+  const renderChartToolbar = (styleOnly = false) => <ChartToolbar styleOnly={styleOnly} reversePalette={reversePalette} onReversePalette={() => setReversePalette(value => !value)} onLoadDemo={loadChartDemo} chartType={chartType} chartSort={chartSort} palette={chartPalette} paletteId={paletteId} customColors={customColors} customPalettes={customPalettes} customPaletteName={customPaletteName} hasData={chartData.length > 0 && (chartExportSupportedTypes.includes(chartType) || Boolean(spatialKindOf(chartType, chartStyle.dimension)))} spatialExport={Boolean(spatialKindOf(chartType, chartStyle.dimension))} table={chartTable} mapping={chartMapping} styleConfig={chartStyle} onChange={changeChartType} onMappingChange={updateChartMapping} onStyleChange={(patch) => setChartStyle((current) => ({ ...current, ...patch }))} onSortChange={setChartSort} onPaletteChange={selectPalette} onCustomPaletteNameChange={setCustomPaletteName} onCustomColorChange={(index, color) => { setPaletteId('custom-draft'); setCustomColors((colors) => colors.map((value, colorIndex) => colorIndex === index ? color : value)) }} onSaveCustomPalette={saveCustomPalette} onDeleteCustomPalette={deleteCustomPalette} onExport={exportChart} />
+  let chartStageTitle = toolInputs.chart === chartDemos[chartType].source ? chartDemos[chartType].title : '当前图表'
+  let renderPreview = () => <View className={`chart-result-shell chart-height-${chartStyle.height} ${spatialKindOf(chartType, chartStyle.dimension) ? 'is-spatial' : ''} ${chartStyle.showValues ? '' : 'hide-chart-values'} ${chartStyle.showLabels ? '' : 'hide-chart-labels'} ${chartStyle.showGrid ? '' : 'hide-chart-grid'} ${chartStyle.smoothLines ? 'smooth-chart-lines' : ''}`}>{chartMapping && !chartMapping.valueIndexes.length ? <EmptyResult text='尚未选择指标，请在数据映射中选择数值字段' /> : <ChartResult rocPositive={rocPositive} onRocPositiveChange={setRocPositive} data={sortedChartData} chartType={chartType} palette={chartPalette} displayMode={chartMapping?.displayMode ?? 'grouped'} styleConfig={chartStyle} spatialView={spatialViewRef.current} onSpatialViewChange={(view) => { spatialViewRef.current = view }} />}</View>
+  useEffect(() => {
+    setChartExpandSession({
+      title: chartStageTitle,
+      renderChart: renderPreview,
+      renderStyle: () => renderChartToolbar(true),
+    })
+  })
+  let openExpanded = (value: boolean) => {
+    if (!value) { closeExpanded(); return }
+    if (Taro.getEnv() === Taro.ENV_TYPE.WEAPP) {
+      setWeappExpandOpen(true)
+      Taro.navigateTo({ url: '/pages/chart-expand/index', fail: () => setWeappExpandOpen(false) })
+      return
+    }
+    setChartExpanded(true)
+  }
+  let chartStageNode = (
+    <ChartStage expanded={chartExpanded} onExpandChange={openExpanded} zoom={chartZoom} onZoomChange={setChartZoom} settings={chartSettings} onSettingsChange={setChartSettings} stylePanel={renderChartToolbar(true)} title={chartStageTitle} hasData={chartData.length > 0}>
+      {renderPreview()}
+    </ChartStage>
+  )
   return (
-    <View className='page'>
+    <View className={chartExpanded ? 'page is-chart-expanded' : 'page'}>
       {backgroundEnabled && <PageBackdrop />}
       <View className='topbar'>
         <View className='brand'>
@@ -1991,7 +2081,7 @@ function IndexPage() {
               </View>
               {mode === 'chart' && <View className='analysis-file-picker chart-file-picker'>
                 <View className='analysis-file-action-row'>
-                  <Button className='file-button' disabled={chartFileLoading || undefined} onClick={chooseChartFile}>{chartFileLoading ? '读取中…' : '选择数据文件'}</Button>
+                  <Button className={chartFileLoading ? 'file-button is-disabled' : 'file-button'} disabled={chartFileLoading || undefined} onClick={chooseChartFile}>{chartFileLoading ? '读取中…' : '选择数据文件'}</Button>
                   <Text className='file-format-hint'>CSV / TSV / TXT / XLSX / XLS</Text>
                 </View>
                 <Text className='file-local-hint'>支持长表和宽表，文件只在当前设备读取，不会上传原文。</Text>
@@ -2008,7 +2098,7 @@ function IndexPage() {
               </View>}
               {mode === 'analysis' && <View className='analysis-file-picker'>
                 <View className='analysis-file-action-row'>
-                  <Button className='file-button' disabled={analysisFileLoading || undefined} onClick={chooseAnalysisFile}>{analysisFileLoading ? '读取中…' : '选择数据文件'}</Button>
+                  <Button className={analysisFileLoading ? 'file-button is-disabled' : 'file-button'} disabled={analysisFileLoading || undefined} onClick={chooseAnalysisFile}>{analysisFileLoading ? '读取中…' : '选择数据文件'}</Button>
                   <Text className='file-format-hint'>CSV / TSV / TXT / XLSX / XLS</Text>
                 </View>
                 <Text className='file-local-hint'>文件只在当前设备读取，不会因为选择文件而上传原文。</Text>
@@ -2049,7 +2139,7 @@ function IndexPage() {
                 <Text className='local-badge'>本地完成</Text>
               </View>
               {mode === 'chart' && renderChartToolbar()}
-              {mode === 'chart' && <ChartStage stylePanel={renderChartToolbar(true)} title={toolInputs.chart === chartDemos[chartType].source ? chartDemos[chartType].title : '当前图表'} hasData={chartData.length > 0}><View className={`chart-result-shell chart-height-${chartStyle.height} ${chartStyle.showValues ? '' : 'hide-chart-values'} ${chartStyle.showLabels ? '' : 'hide-chart-labels'} ${chartStyle.showGrid ? '' : 'hide-chart-grid'} ${chartStyle.smoothLines ? 'smooth-chart-lines' : ''}`}>{chartMapping && !chartMapping.valueIndexes.length ? <EmptyResult text='尚未选择指标，请在数据映射中选择数值字段' /> : <ChartResult rocPositive={rocPositive} onRocPositiveChange={setRocPositive} data={sortedChartData} chartType={chartType} palette={chartPalette} displayMode={chartMapping?.displayMode ?? 'grouped'} styleConfig={chartStyle} />}</View></ChartStage>}
+              {mode === 'chart' && !weappExpandOpen && chartStageNode}
               {mode === 'analysis' && <AnalysisResultView data={analysisData} viewState={analysisViewState} onViewStateChange={setAnalysisViewState} onNotify={setNotice} onOpenChart={openChartFromAnalysis} />}
               {mode === 'citation' && <CitationResultView data={citationData} />}
               {mode === 'document-check' && <DocumentResultView data={documentData} />}
@@ -2060,13 +2150,12 @@ function IndexPage() {
             <Text className='notice-icon'>i</Text>
             <Text>{notice}</Text>
           </View>
-          <Canvas canvasId={chartExportCanvasId} className='export-canvas' />
+          {!weappExpandOpen && <Canvas canvasId={chartExportCanvasId} className='export-canvas' />}
         </View>
       </View>
     </View>
   )
 }
-
 function exportChartToWeapp(data: ChartPoint[], chartType: ChartType, palette: ChartPalette) {
   const width = 1200
   const height = 720
@@ -2634,6 +2723,7 @@ function ChartToolbar({
   customPalettes,
   customPaletteName,
   hasData,
+  spatialExport = false,
   table,
   mapping,
   styleConfig,
@@ -2660,6 +2750,7 @@ function ChartToolbar({
   customPalettes: ChartPalette[]
   customPaletteName: string
   hasData: boolean
+  spatialExport?: boolean
   table: ChartTable | null
   mapping: ChartMapping | null
   styleConfig: ChartStyleConfig
@@ -2695,7 +2786,7 @@ function ChartToolbar({
         <View className='chart-catalog-heading'><View><Text className='chart-mapping-title'>图表库</Text><Text className='chart-mapping-copy'>先选表达方式，再调整数据映射与格式</Text></View><Text className='chart-catalog-count'>{chartTypeGroups.reduce((sum, group) => sum + group.items.length, 0)} 种</Text></View>
         {chartTypeGroups.map((group) => <View className='chart-type-group' key={group.label}><Text className='chart-type-group-label'>{group.label}</Text><View className='chart-types'>{group.items.map((item) => <View className={chartType === item.type ? 'chart-type active' : 'chart-type'} key={item.type} onClick={() => onChange(item.type)}>{item.label}</View>)}</View></View>)}
       </View>}
-      {controlPanel === 'charts' && <View className='chart-demo-card'><View className='chart-demo-copy'><Text className='chart-demo-kicker'>此图使用实例 · 演示数据</Text><Text className='chart-demo-title'>{chartDemos[chartType].title}</Text><Text className='chart-demo-insight'>{chartDemos[chartType].insight}</Text>{chartDemos[chartType].limitation && <Text className='chart-demo-limit'>{chartDemos[chartType].limitation}</Text>}</View><Button className='chart-demo-load' onClick={onLoadDemo}>载入此图示例 →</Button></View>}
+      {controlPanel === 'charts' && <View className='chart-demo-card'><View className='chart-demo-copy'><Text className='chart-demo-kicker'>此图使用实例 · 演示数据</Text><Text className='chart-demo-title'>{chartDemos[chartType].title}</Text><Text className='chart-demo-insight'>{chartDemos[chartType].insight}</Text>{chartDemos[chartType].limitation && <Text className='chart-demo-limit'>{chartDemos[chartType].limitation}</Text>}</View><View className='chart-demo-load' hoverClass='none' onClick={onLoadDemo}><Text>载入此图示例 →</Text></View></View>}
       {controlPanel === 'mapping' && <ChartMappingPanel table={table} mapping={mapping} chartType={chartType} onChange={onMappingChange} />}
       {controlPanel === 'style' && <><ChartStylePanel chartType={chartType} styleConfig={styleConfig} onChange={onStyleChange} /><View className='chart-toolbar'>
       <View className='chart-sort-panel'>
@@ -2741,9 +2832,11 @@ function ChartToolbar({
         </View>}
       </View>
       <View className='export-actions'>
-        <Text className='export-hint'>{hasData ? '当前图表可导出' : '专业图表暂需专用导出器'}</Text>
-        <Button className='export-button' disabled={!hasData || undefined} onClick={() => onExport('svg')}>SVG 图片</Button>
-        <Button className='export-button' disabled={!hasData || undefined} onClick={() => onExport('png')}>PNG 图片</Button>
+        <Text className='export-hint'>{spatialExport ? '先旋转到合适视角再导出；三视图为正视、侧视、斜视。Word：插入 → 图片，图下写图注。文档中无法旋转。' : hasData ? '当前图表可导出' : '专业图表暂需专用导出器'}</Text>
+        <Button className={hasData ? 'export-button' : 'export-button is-disabled'} disabled={!hasData || undefined} onClick={() => onExport('svg')}>SVG 图片</Button>
+        <Button className={hasData ? 'export-button' : 'export-button is-disabled'} disabled={!hasData || undefined} onClick={() => onExport('png')}>PNG 图片</Button>
+        {spatialExport && <Button className={hasData ? 'export-button' : 'export-button is-disabled'} disabled={!hasData || undefined} onClick={() => onExport('triple-svg')}>三视图 SVG</Button>}
+        {spatialExport && <Button className={hasData ? 'export-button' : 'export-button is-disabled'} disabled={!hasData || undefined} onClick={() => onExport('triple-png')}>三视图 PNG</Button>}
       </View>
       </View></>}
     </View>
@@ -2758,7 +2851,7 @@ function resolveCategoricalColors(data: ChartPoint[], palette: ChartPalette) {
   return keys.map(key=>colors[Math.max(0,stableKeys.indexOf(key))])
 }
 
-function ChartResult({ data, chartType, palette, displayMode = 'grouped', styleConfig = defaultChartStyle, rocPositive, onRocPositiveChange }: { data: ChartPoint[]; chartType: ChartType; palette: ChartPalette; displayMode?: ChartDisplayMode; styleConfig?: ChartStyleConfig; rocPositive?:string;onRocPositiveChange?:(value:string)=>void }) {
+function ChartResult({ data, chartType, palette, displayMode = 'grouped', styleConfig = defaultChartStyle, rocPositive, onRocPositiveChange, spatialView, onSpatialViewChange }: { data: ChartPoint[]; chartType: ChartType; palette: ChartPalette; displayMode?: ChartDisplayMode; styleConfig?: ChartStyleConfig; rocPositive?:string;onRocPositiveChange?:(value:string)=>void; spatialView?: { camera: Camera; seriesFilter: string | null }; onSpatialViewChange?: (view: { camera: Camera; seriesFilter: string | null }) => void }) {
   if (!data.length && chartType === 'sunburst') return <ChartRequirement title='旭日图需要层级路径和一个数值指标' copy='在数据映射中按从内到外的顺序选择层级，并且只选择一个数值指标。也支持用“业务/地区/产品”表示路径。' />
   if (!data.length) return <EmptyResult text='生成后会在这里显示图表预览' />
   const seriesCount = new Set(data.map(point => point.series).filter(Boolean)).size
@@ -2768,7 +2861,7 @@ function ChartResult({ data, chartType, palette, displayMode = 'grouped', styleC
   const expandedPalette = { ...palette, stops: palette.colors, colors: keys.map(key => distinct[Math.max(0, stableKeys.indexOf(key))]) }
   if (['3d-scatter', '3d-surface', '3d-mesh'].includes(chartType) || (chartType === 'bar' && styleConfig.dimension === '3d')) {
     const kind = chartType === '3d-scatter' ? 'scatter' : chartType === '3d-surface' ? 'surface' : chartType === '3d-mesh' ? 'mesh' : 'bar'
-    return <Interactive3DChart key={kind} kind={kind} data={data} colors={expandedPalette.colors} colorStops={palette.colors} showGrid={styleConfig.showGrid} showLabels={styleConfig.showLabels} />
+    return <Interactive3DChart key={kind} kind={kind} data={data} colors={expandedPalette.colors} colorStops={palette.colors} showGrid={styleConfig.showGrid} showLabels={styleConfig.showLabels} initialView={spatialView} onViewChange={onSpatialViewChange} />
   }
   if (['area', 'sunburst', 'sankey', 'parallel', 'bump', 'pca', 'roc'].includes(chartType)) return <ScientificChart key={chartType} kind={chartType as ScientificKind} data={data} colors={palette.colors} styleConfig={styleConfig} positiveValue={rocPositive} onPositiveChange={onRocPositiveChange} />
   if (chartType === 'line') return <LineChartResult data={data} palette={expandedPalette} />

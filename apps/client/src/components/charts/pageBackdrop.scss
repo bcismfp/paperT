@@ -13,6 +13,11 @@
 .backdrop-toggle::after { border:0; }.backdrop-toggle.active { color:#446cb3; border-color:#bdcfee; background:#f3f7ff; }
 @keyframes backdrop-drift { from { transform:translate3d(0,0,0) scale(1); } to { transform:translate3d(8vw,7vh,0) scale(1.15); } }
 @keyframes backdrop-float { 0%,100% { transform:translate3d(0,0,0) rotate(0); opacity:.35; } 50% { transform:translate3d(28px,-45px,0) rotate(120deg); opacity:.8; } }
-.page-backdrop.is-paused * { animation-play-state:paused !important; }
-@media(prefers-reduced-motion:reduce) { .page-backdrop * { animation:none !important; }.backdrop-cursor { display:none; } }
+.page-backdrop.is-paused .backdrop-aura, .page-backdrop.is-paused .backdrop-spark { animation-play-state:paused !important; }
+@media(prefers-reduced-motion:reduce) { .page-backdrop .backdrop-aura, .page-backdrop .backdrop-spark { animation:none !important; }.backdrop-cursor { display:none; } }
+/* #ifdef weapp */
+@media(max-width:2000px) { .topbar-actions { gap:4px; }.topbar-actions .topbar-note { display:none; }.backdrop-toggle { padding:6px 8px; font-size:10px; } }
+/* #endif */
+/* #ifndef weapp */
 @media(max-width:600px) { .topbar-actions { gap:4px; }.topbar-actions .topbar-note { display:none; }.backdrop-toggle { padding:6px 8px; font-size:10px; } }
+/* #endif */

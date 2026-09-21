@@ -1,5 +1,5 @@
 export default defineAppConfig({
-  pages: ['pages/index/index'],
+  pages: ['pages/index/index', 'pages/chart-expand/index'],
   window: {
     navigationBarTitleText: '论文助手',
     navigationBarBackgroundColor: '#f6f8fb',

@@ -953,6 +953,9 @@
 .export-button {
   margin: 0;
   padding: 6px 10px;
+  width: auto;
+  min-width: 0;
+  flex: 0 0 auto;
   border: 1px solid #cfe0ff;
   border-radius: 8px;
   background: #fff;
@@ -965,24 +968,37 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
+}
+
+.export-actions taro-button-core,
+.export-actions button {
+  width: auto;
+}
+
+.export-actions taro-button-core::after,
+.export-actions button::after {
+  border: 0;
 }
 
 .export-hint {
   color: #8a97aa;
   font-size: 10px;
+  flex: 1 1 100%;
+  line-height: 1.55;
 }
 
 .export-canvas {
-  position: fixed;
-  top: -1000px;
-  left: -1000px;
+  position: absolute;
+  top: 100%;
+  left: 0;
   width: 1200px;
   height: 720px;
   opacity: 0;
   pointer-events: none;
 }
 
-.export-button[disabled] {
+.export-button.is-disabled {
   border-color: #e7ebf1;
   background: #f7f9fc;
   color: #b6c0ce;
@@ -1063,9 +1079,11 @@
 .chart-workbench-controls, .chart-catalog-panel, .chart-mapping-panel, .chart-style-panel { min-width: 0; max-width: 100%; box-sizing: border-box; }
 .chart-type-group > .chart-types { min-width: 0; flex: 1; }
 .chart-mapping-options { max-height: 165px; overflow: auto; }
+/* #ifndef weapp */
 .chart-result-shell::-webkit-scrollbar, .chart-result-shell *::-webkit-scrollbar { height: 8px; width: 6px; }
 .chart-result-shell::-webkit-scrollbar-thumb, .chart-result-shell *::-webkit-scrollbar-thumb { background: #b6c7df; border-radius: 8px; }
 .chart-result-shell::-webkit-scrollbar-track, .chart-result-shell *::-webkit-scrollbar-track { background: #f1f5fb; }
+/* #endif */
 
 .workbench-prism-button {
   width: 82px; height: 90px; min-width: 82px; padding: 0; margin: 0 0 0 auto;
@@ -1091,7 +1109,12 @@
   .workbench-prism, .chart-type, .brand-mark { transition: none !important; }
   .chart-type:hover, .brand:hover .brand-mark { transform: none; }
 }
+/* #ifdef weapp */
+@media (max-width: 2000px) { .workbench-prism-button { display: none; } }
+/* #endif */
+/* #ifndef weapp */
 @media (max-width: 700px) { .workbench-prism-button { display: none; } }
+/* #endif */
 
 .chart-height-compact .result-content {
   min-height: 250px;
@@ -3697,12 +3720,14 @@
   border: 0;
 }
 
-.file-button:not([disabled]):active {
+/* #ifndef weapp */
+.file-button:not(.is-disabled):active {
   background: #1d4ed8;
   box-shadow: none;
 }
+/* #endif */
 
-.file-button[disabled] {
+.file-button.is-disabled {
   border-color: #93b4ed;
   background: #8fb0ea;
   color: #fff !important;
@@ -3916,7 +3941,7 @@
   border-top: 0;
 }
 
-.analysis-table-row > * {
+.analysis-table-row text, .analysis-table-row taro-text-core {
   min-width: 0;
   flex: 1 1 0;
   padding: 9px 10px;
@@ -3927,7 +3952,7 @@
   white-space: nowrap;
 }
 
-.analysis-table-row > *:first-child {
+.analysis-table-row text:first-child, .analysis-table-row taro-text-core:first-child {
   flex: 1.5 1 0;
 }
 
@@ -3935,7 +3960,7 @@
   background: #f8fafc;
 }
 
-.analysis-table-head > * {
+.analysis-table-head text, .analysis-table-head taro-text-core {
   color: #8b99ac;
   font-size: 10px;
   font-weight: 700;
@@ -4617,7 +4642,7 @@
   white-space: nowrap;
 }
 
-@media (max-width: 980px) {
+@mixin layout-980 {
   .page {
     padding: 24px 22px 44px;
   }
@@ -4645,13 +4670,19 @@
   }
 }
 
-@media (max-width: 700px) {
+@mixin layout-700 {
   .page {
     padding: 18px 15px 36px;
   }
 
   .topbar {
     margin-bottom: 24px;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .topbar-actions {
+    justify-content: flex-start;
   }
 
   .topbar-note {
@@ -4955,3 +4986,40 @@
     font-size: 17px;
   }
 }
+
+@media (max-width: 980px) {
+  @include layout-980;
+}
+
+@media (max-width: 700px) {
+  @include layout-700;
+}
+
+/* #ifdef weapp */
+@media (max-width: 2000px) {
+  @include layout-980;
+  @include layout-700;
+}
+.page.is-chart-expanded {
+  padding: 0;
+  height: 100vh;
+  overflow: hidden;
+}
+.page.is-chart-expanded .layout,
+.page.is-chart-expanded .main,
+.page.is-chart-expanded .workspace,
+.page.is-chart-expanded .result-panel {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: #f7f9fd;
+  overflow: hidden;
+}
+.page.is-chart-expanded .chart-stage {
+  margin-top: 0;
+  height: 100%;
+}
+/* #endif */
