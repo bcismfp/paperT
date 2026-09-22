@@ -989,9 +989,9 @@
 }
 
 .export-canvas {
-  position: absolute;
-  top: 100%;
-  left: 0;
+  position: fixed;
+  top: 0;
+  left: -2400px;
   width: 1200px;
   height: 720px;
   opacity: 0;
@@ -4585,15 +4585,19 @@
 
 .venn-chart {
   position: relative;
-  height: 260px;
-  overflow: hidden;
+  display: flex;
+  height: 240px;
+  align-items: center;
+  justify-content: center;
 }
 
 .venn-circle {
-  position: absolute;
+  position: relative;
   display: flex;
-  width: 190px;
-  height: 190px;
+  width: 168px;
+  height: 168px;
+  flex: none;
+  margin-left: -48px;
   align-items: center;
   justify-content: center;
   border: 2px solid;
@@ -4602,7 +4606,14 @@
   font-size: 13px;
   gap: 3px;
   flex-direction: column;
-  transform: translateX(-50%);
+}
+
+.venn-circle:first-child {
+  margin-left: 0;
+}
+
+.venn-count-3 .venn-intersection {
+  left: calc(50% - 60px);
 }
 
 .venn-intersection {
@@ -4941,6 +4952,16 @@
     align-items: stretch;
     flex-direction: column;
     gap: 10px;
+  }
+
+  .venn-circle {
+    width: 136px;
+    height: 136px;
+    margin-left: -40px;
+  }
+
+  .venn-count-3 .venn-intersection {
+    left: calc(50% - 48px);
   }
 
   .radar-chart {

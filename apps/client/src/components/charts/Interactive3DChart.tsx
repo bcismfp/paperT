@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import Taro from '@tarojs/taro'
-import { Canvas, Text, View } from '@tarojs/components'
+import { Canvas, Slider, Text, View } from '@tarojs/components'
 import { clamp, initialCamera, surfaceGrid, type Camera, type SpatialPoint } from './geometry3d'
 import { buildSpatialScene, paintSpatialShapes, type SpatialCanvasContext } from './spatialScene'
 import './interactive3d.scss'
@@ -14,11 +14,63 @@ type Props = {
   colorStops?: string[]
   initialView?: { camera: Camera; seriesFilter: string | null }
   onViewChange?: (view: { camera: Camera; seriesFilter: string | null }) => void
+  stageDock?: boolean
+}
+export type SpatialZoomApi = {
+  zoom: number
+  setZoom: (percent: number) => void
+  front: () => void
+  reset: () => void
+}
+let spatialZoomApi: SpatialZoomApi | null = null
+let spatialZoomOwner = ''
+let spatialZoomListeners: Array<() => void> = []
+let spatialRelayout = () => {}
+
+export function relayoutSpatialChart() {
+  spatialRelayout()
+}
+
+function setSpatialZoomApi(next: SpatialZoomApi | null, ownerId: string) {
+  if (!next && spatialZoomOwner !== ownerId) return
+  if (next && spatialZoomOwner === ownerId && spatialZoomApi?.zoom === next.zoom) return
+  spatialZoomOwner = next ? ownerId : ''
+  spatialZoomApi = next
+  spatialZoomListeners.forEach(fn => fn())
+}
+
+export function getSpatialZoomApi() {
+  return spatialZoomApi
+}
+
+export function subscribeSpatialZoomApi(fn: () => void) {
+  spatialZoomListeners.push(fn)
+  return () => { spatialZoomListeners = spatialZoomListeners.filter(item => item !== fn) }
+}
+
+export function SpatialZoomDock({ api }: { api: SpatialZoomApi }) {
+  let change = (value: number) => api.setZoom(Math.round(value))
+  return <View className='spatial-dock'>
+    <View className='spatial-dock-btn' hoverClass='none' onClick={api.front}><Text>正视</Text></View>
+    <View className='spatial-dock-btn' hoverClass='none' onClick={api.reset}><Text>复位</Text></View>
+    <Text className='spatial-dock-label'>{api.zoom}%</Text>
+    <Slider className='spatial-dock-slider' min={50} max={200} step={1} value={api.zoom} activeColor='#2563eb' backgroundColor='#d5e2f4' blockSize={14} onChanging={event => change(Number(event.detail.value))} onChange={event => change(Number(event.detail.value))} />
+  </View>
 }
 type Hit = { x: number; y: number; index: number }
 type Native2d = CanvasRenderingContext2D
 let sequence = 0
 const number = (value: number) => Number(value.toPrecision(4)).toString()
+
+// 先用接近屏幕的尺寸建画布，测量完成后再对齐视口。
+function readSpatialSize() {
+  try {
+    let sys = Taro.getSystemInfoSync()
+    return { width: Math.max(Math.round((sys.windowWidth || 375) - 28), 280), height: 300 }
+  } catch {
+    return { width: 320, height: 300 }
+  }
+}
 
 function painterFrom2d(ctx: Native2d): SpatialCanvasContext {
   return {
@@ -46,10 +98,10 @@ function findDomCanvas(id: string) {
   return canvas && typeof canvas.getContext === 'function' ? canvas : null
 }
 
-export function Interactive3DChart({ data, colors, kind, showGrid = true, showLabels = true, colorStops = colors, initialView, onViewChange }: Props) {
+export function Interactive3DChart({ data, colors, kind, showGrid = true, showLabels = true, colorStops = colors, initialView, onViewChange, stageDock = false }: Props) {
   const [id] = useState(() => `spatial-chart-${++sequence}`)
   let [camera, setCamera] = useState<Camera>(() => initialView?.camera ?? initialCamera)
-  let [size, setSize] = useState({ width: 0, height: 360 })
+  let [size, setSize] = useState(readSpatialSize)
   let [selected, setSelected] = useState<number | null>(null)
   let [seriesFilter, setSeriesFilter] = useState<string | null>(() => initialView?.seriesFilter ?? null)
   let [drawError, setDrawError] = useState('')
@@ -120,10 +172,24 @@ export function Interactive3DChart({ data, colors, kind, showGrid = true, showLa
     setTimeout(run, 16)
   }
 
+  // 同步三维缩放，放大页右下角滑条和这里用同一套比例
+  let publishZoom = (shown: number) => {
+    setSpatialZoomApi({
+      zoom: shown,
+      setZoom: percent => {
+        let nextZoom = clamp(Math.round(percent) / 100, 0.5, 2)
+        if (Math.abs(cameraRef.current.zoom - nextZoom) < 0.001) return
+        commitCamera({ ...cameraRef.current, zoom: nextZoom })
+      },
+      front: () => commitCamera({ yaw: 0, pitch: 0, zoom: 1 }),
+      reset: () => { setSelected(null); commitCamera(initialCamera) },
+    }, id)
+  }
   let commitCamera = (next: Camera) => {
     cameraRef.current = next
     setCamera(next)
     scheduleDraw()
+    publishZoom(Math.round(next.zoom * 100))
   }
 
   let start = (x: number, y: number) => { drag.current = { x, y, moved: false } }
@@ -159,33 +225,42 @@ export function Interactive3DChart({ data, colors, kind, showGrid = true, showLa
   }, [])
 
   useEffect(() => {
+    publishZoom(Math.round(cameraRef.current.zoom * 100))
+    return () => setSpatialZoomApi(null, id)
+  }, [id])
+
+  useEffect(() => {
     let cancelled = false
-    let tries = 0
+    let apply = (width: number, height: number) => {
+      if (cancelled || width < 8 || height < 8) return
+      let sys = Taro.getSystemInfoSync()
+      let route = ''
+      try { route = Taro.getCurrentInstance().router?.path || '' } catch {}
+      let expand = route.includes('chart-expand')
+      let maxW = Math.max(Math.round(sys.windowWidth || width), 280)
+      let maxH = expand ? Math.max(Math.round((sys.windowHeight || 700) - 88), 220) : 480
+      let nextW = Math.max(8, Math.min(Math.round(width), maxW))
+      let nextH = Math.max(8, Math.min(Math.round(height), maxH))
+      setSize(current => Math.abs(current.width - nextW) < 2 && Math.abs(current.height - nextH) < 2 ? current : { width: nextW, height: nextH })
+    }
     let measure = () => {
       if (cancelled) return
       Taro.createSelectorQuery().select(`.${id}-viewport`).boundingClientRect().exec(rects => {
         let rect = rects && rects[0]
-        if (rect?.width > 0 && rect.height > 8) {
-          setSize(current => current.width === Math.round(rect.width) && current.height === Math.round(rect.height) ? current : { width: Math.round(rect.width), height: Math.round(rect.height) })
-          return
-        }
-        if (tries++ < 24) {
-          setTimeout(measure, 50)
-          return
-        }
-        let sys = Taro.getSystemInfoSync()
-        setSize({ width: Math.max(rect?.width || sys.windowWidth - 32, 280), height: Math.max(rect?.height || 0, 360) })
+        if (rect?.width > 8 && rect.height > 160) apply(rect.width, rect.height)
       })
     }
+    spatialRelayout = measure
+    let timers = [0, 80, 220].map(delay => setTimeout(measure, delay))
     Taro.nextTick(measure)
     let element = typeof document !== 'undefined' ? document.getElementById(`${id}-viewport`) : null
     let observer = element && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(entries => {
       let box = entries[0]?.contentRect
-      if (box?.width > 0) setSize(current => current.width === Math.round(box.width) && current.height === Math.round(box.height) ? current : { width: Math.round(box.width), height: Math.round(box.height) })
+      if (box?.width > 8 && box.height > 8) apply(box.width, box.height)
     }) : null
     if (observer && element) observer.observe(element)
     Taro.onWindowResize(measure)
-    return () => { cancelled = true; observer?.disconnect(); Taro.offWindowResize(measure) }
+    return () => { cancelled = true; spatialRelayout = () => {}; timers.forEach(clearTimeout); observer?.disconnect(); Taro.offWindowResize(measure) }
   }, [id])
 
   useEffect(() => {
@@ -277,23 +352,32 @@ export function Interactive3DChart({ data, colors, kind, showGrid = true, showLa
     let touch = event.touches[0]
     if (touch) (moving ? move : start)(touch.x, touch.y)
   }
+  let route = ''
+  try { route = Taro.getCurrentInstance().router?.path || '' } catch {}
+  let dockOutside = stageDock || route.includes('chart-expand')
+  let zoomApi: SpatialZoomApi = {
+    zoom: Math.round(camera.zoom * 100),
+    setZoom: percent => {
+      let nextZoom = clamp(Math.round(percent) / 100, 0.5, 2)
+      if (Math.abs(cameraRef.current.zoom - nextZoom) < 0.001) return
+      commitCamera({ ...cameraRef.current, zoom: nextZoom })
+    },
+    front: () => commitCamera({ yaw: 0, pitch: 0, zoom: 1 }),
+    reset: () => { setSelected(null); commitCamera(initialCamera) },
+  }
   let selectedPoint = selected === null ? undefined : visibleData[selected]
   return <View className='spatial-workbench'>
-    <View className='spatial-toolbar'><Text className='spatial-instruction'>拖动旋转 · 点击查看数值</Text><View className='spatial-actions'>
-      <View className={camera.zoom <= 0.5 ? 'spatial-chip is-disabled' : 'spatial-chip'} hoverClass='none' onClick={() => { if (cameraRef.current.zoom <= 0.5) return; commitCamera({ ...cameraRef.current, zoom: clamp(cameraRef.current.zoom - 0.15, 0.5, 2) }) }}><Text>缩小</Text></View>
-      <View className={camera.zoom >= 2 ? 'spatial-chip is-disabled' : 'spatial-chip'} hoverClass='none' onClick={() => { if (cameraRef.current.zoom >= 2) return; commitCamera({ ...cameraRef.current, zoom: clamp(cameraRef.current.zoom + 0.15, 0.5, 2) }) }}><Text>放大</Text></View>
-      <View className='spatial-chip' hoverClass='none' onClick={() => commitCamera({ yaw: 0, pitch: 0, zoom: 1 })}><Text>正视</Text></View>
-      <View className='spatial-chip' hoverClass='none' onClick={reset}><Text>复位</Text></View>
-    </View></View>
+    <View className='spatial-toolbar'><Text className='spatial-instruction'>拖动旋转 · 滑条缩放 · 点击查看数值</Text></View>
     {isSurface && names.length > 1 && <View className='spatial-series-tabs'><Text>曲面系列</Text><View className='spatial-chip' hoverClass='none' onClick={() => setSeriesFilter(null)}><Text>全部</Text></View>{names.map(name => <View className={name === seriesFilter ? 'spatial-chip active' : 'spatial-chip'} hoverClass='none' key={name} onClick={() => setSeriesFilter(name)}><Text>{name}</Text></View>)}</View>}
     <View id={`${id}-viewport`} className={`spatial-viewport ${id}-viewport`}>
-      {size.width > 0 && <Canvas id={id} canvasId={id} width={`${Math.round(size.width)}`} height={`${Math.round(size.height)}`} className='spatial-canvas' style={{ width: `${size.width}px`, height: `${size.height}px` }} disableScroll
+      {size.width > 0 && <Canvas id={id} canvasId={id} width={`${size.width}`} height={`${size.height}`} className='spatial-canvas' style={{ width: '100%', height: '100%' }} disableScroll
         onTouchStart={event => nativeTouch(event, false)} onTouchMove={event => nativeTouch(event, true)}
         onTouchEnd={() => { if (!weapp) return; let last = drag.current; if (last && !last.moved) selectAt(last.x, last.y); drag.current = null; endDrag() }}
         onTouchCancel={() => { drag.current = null; endDrag() }} />}
       {(error || drawError) && <View className='spatial-message'><Text>{error || drawError}</Text></View>}
     </View>
-    <View className='spatial-status'><Text>缩放 {Math.round(camera.zoom * 100)}%</Text><Text>水平 {Math.round(camera.yaw * 180 / Math.PI)}° · 俯仰 {Math.round(camera.pitch * 180 / Math.PI)}°</Text></View>
+    {!dockOutside && <View className='spatial-dock-row'><SpatialZoomDock api={zoomApi} /></View>}
+    <View className='spatial-status'><Text>水平 {Math.round(camera.yaw * 180 / Math.PI)}° · 俯仰 {Math.round(camera.pitch * 180 / Math.PI)}°</Text></View>
     {isSurface ? <View className='palette-value-legend'><Text>低 Z</Text><View className='palette-value-ramp' style={{background: `linear-gradient(90deg, ${colorStops.join(',')})`}}/><Text>高 Z</Text></View> : <View className='spatial-legend'>{names.map((name, index) => <View className='spatial-legend-item' key={name}><View className='spatial-swatch' style={{ background: colors[index % colors.length] }} /><Text>{name}</Text></View>)}</View>}
     <View className='spatial-readout'>{selectedPoint ? <Text>{selectedPoint.label} {selectedPoint.series ? `· ${selectedPoint.series}` : ''} · {kind === 'bar' ? `数值 ${number(selectedPoint.value)}` : `X ${number(selectedPoint.x!)} · Y ${number(selectedPoint.value)} · Z ${number(selectedPoint.z!)}`}</Text> : <Text>{isSurface ? '曲面连接真实 X、Y 网格，Z 为高度。' : kind === 'bar' ? '每个分类保留所有系列，柱高对应数值，负值位于零线下方。' : 'X、Y、Z 分别对应所选数值字段，颜色区分系列。'}</Text>}</View>
   </View>

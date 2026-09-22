@@ -1586,6 +1586,17 @@ function IndexPage() {
   let [weappExpandOpen, setWeappExpandOpen] = useState(false)
   let closeExpanded = () => { setChartExpanded(false); setChartZoom(100); setChartSettings(false) }
   useDidShow(() => { setWeappExpandOpen(false) })
+  useEffect(() => {
+    if (Taro.getEnv() !== Taro.ENV_TYPE.WEAPP || !weappExpandOpen) return
+    let cancelled = false
+    let timer = setTimeout(() => {
+      Taro.nextTick(() => {
+        if (cancelled) return
+        Taro.navigateTo({ url: '/pages/chart-expand/index', fail: () => setWeappExpandOpen(false) })
+      })
+    }, 50)
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [weappExpandOpen])
   const [mode, setMode] = useState<ToolMode>('chart')
   const [rocPositive, setRocPositive] = useState('')
   const [toolInputs, setToolInputs] = useState<Record<ToolMode, string>>({ chart: '', analysis: '', citation: '', 'document-check': '' })
@@ -1994,10 +2005,11 @@ function IndexPage() {
 
   const renderChartToolbar = (styleOnly = false) => <ChartToolbar styleOnly={styleOnly} reversePalette={reversePalette} onReversePalette={() => setReversePalette(value => !value)} onLoadDemo={loadChartDemo} chartType={chartType} chartSort={chartSort} palette={chartPalette} paletteId={paletteId} customColors={customColors} customPalettes={customPalettes} customPaletteName={customPaletteName} hasData={chartData.length > 0 && (chartExportSupportedTypes.includes(chartType) || Boolean(spatialKindOf(chartType, chartStyle.dimension)))} spatialExport={Boolean(spatialKindOf(chartType, chartStyle.dimension))} table={chartTable} mapping={chartMapping} styleConfig={chartStyle} onChange={changeChartType} onMappingChange={updateChartMapping} onStyleChange={(patch) => setChartStyle((current) => ({ ...current, ...patch }))} onSortChange={setChartSort} onPaletteChange={selectPalette} onCustomPaletteNameChange={setCustomPaletteName} onCustomColorChange={(index, color) => { setPaletteId('custom-draft'); setCustomColors((colors) => colors.map((value, colorIndex) => colorIndex === index ? color : value)) }} onSaveCustomPalette={saveCustomPalette} onDeleteCustomPalette={deleteCustomPalette} onExport={exportChart} />
   let chartStageTitle = toolInputs.chart === chartDemos[chartType].source ? chartDemos[chartType].title : '当前图表'
-  let renderPreview = () => <View className={`chart-result-shell chart-height-${chartStyle.height} ${spatialKindOf(chartType, chartStyle.dimension) ? 'is-spatial' : ''} ${chartStyle.showValues ? '' : 'hide-chart-values'} ${chartStyle.showLabels ? '' : 'hide-chart-labels'} ${chartStyle.showGrid ? '' : 'hide-chart-grid'} ${chartStyle.smoothLines ? 'smooth-chart-lines' : ''}`}>{chartMapping && !chartMapping.valueIndexes.length ? <EmptyResult text='尚未选择指标，请在数据映射中选择数值字段' /> : <ChartResult rocPositive={rocPositive} onRocPositiveChange={setRocPositive} data={sortedChartData} chartType={chartType} palette={chartPalette} displayMode={chartMapping?.displayMode ?? 'grouped'} styleConfig={chartStyle} spatialView={spatialViewRef.current} onSpatialViewChange={(view) => { spatialViewRef.current = view }} />}</View>
+  let renderPreview = () => <View className={`chart-result-shell chart-height-${chartStyle.height} ${spatialKindOf(chartType, chartStyle.dimension) ? 'is-spatial' : ''} ${chartStyle.showValues ? '' : 'hide-chart-values'} ${chartStyle.showLabels ? '' : 'hide-chart-labels'} ${chartStyle.showGrid ? '' : 'hide-chart-grid'} ${chartStyle.smoothLines ? 'smooth-chart-lines' : ''}`}>{chartMapping && !chartMapping.valueIndexes.length ? <EmptyResult text='尚未选择指标，请在数据映射中选择数值字段' /> : <ChartResult rocPositive={rocPositive} onRocPositiveChange={setRocPositive} data={sortedChartData} chartType={chartType} palette={chartPalette} displayMode={chartMapping?.displayMode ?? 'grouped'} styleConfig={chartStyle} spatialView={spatialViewRef.current} onSpatialViewChange={(view) => { spatialViewRef.current = view }} stageDock={chartExpanded} />}</View>
   useEffect(() => {
     setChartExpandSession({
       title: chartStageTitle,
+      spatial: Boolean(spatialKindOf(chartType, chartStyle.dimension)),
       renderChart: renderPreview,
       renderStyle: () => renderChartToolbar(true),
     })
@@ -2006,7 +2018,6 @@ function IndexPage() {
     if (!value) { closeExpanded(); return }
     if (Taro.getEnv() === Taro.ENV_TYPE.WEAPP) {
       setWeappExpandOpen(true)
-      Taro.navigateTo({ url: '/pages/chart-expand/index', fail: () => setWeappExpandOpen(false) })
       return
     }
     setChartExpanded(true)
@@ -2851,7 +2862,7 @@ function resolveCategoricalColors(data: ChartPoint[], palette: ChartPalette) {
   return keys.map(key=>colors[Math.max(0,stableKeys.indexOf(key))])
 }
 
-function ChartResult({ data, chartType, palette, displayMode = 'grouped', styleConfig = defaultChartStyle, rocPositive, onRocPositiveChange, spatialView, onSpatialViewChange }: { data: ChartPoint[]; chartType: ChartType; palette: ChartPalette; displayMode?: ChartDisplayMode; styleConfig?: ChartStyleConfig; rocPositive?:string;onRocPositiveChange?:(value:string)=>void; spatialView?: { camera: Camera; seriesFilter: string | null }; onSpatialViewChange?: (view: { camera: Camera; seriesFilter: string | null }) => void }) {
+function ChartResult({ data, chartType, palette, displayMode = 'grouped', styleConfig = defaultChartStyle, rocPositive, onRocPositiveChange, spatialView, onSpatialViewChange, stageDock = false }: { data: ChartPoint[]; chartType: ChartType; palette: ChartPalette; displayMode?: ChartDisplayMode; styleConfig?: ChartStyleConfig; rocPositive?:string;onRocPositiveChange?:(value:string)=>void; spatialView?: { camera: Camera; seriesFilter: string | null }; onSpatialViewChange?: (view: { camera: Camera; seriesFilter: string | null }) => void; stageDock?: boolean }) {
   if (!data.length && chartType === 'sunburst') return <ChartRequirement title='旭日图需要层级路径和一个数值指标' copy='在数据映射中按从内到外的顺序选择层级，并且只选择一个数值指标。也支持用“业务/地区/产品”表示路径。' />
   if (!data.length) return <EmptyResult text='生成后会在这里显示图表预览' />
   const seriesCount = new Set(data.map(point => point.series).filter(Boolean)).size
@@ -2861,7 +2872,7 @@ function ChartResult({ data, chartType, palette, displayMode = 'grouped', styleC
   const expandedPalette = { ...palette, stops: palette.colors, colors: keys.map(key => distinct[Math.max(0, stableKeys.indexOf(key))]) }
   if (['3d-scatter', '3d-surface', '3d-mesh'].includes(chartType) || (chartType === 'bar' && styleConfig.dimension === '3d')) {
     const kind = chartType === '3d-scatter' ? 'scatter' : chartType === '3d-surface' ? 'surface' : chartType === '3d-mesh' ? 'mesh' : 'bar'
-    return <Interactive3DChart key={kind} kind={kind} data={data} colors={expandedPalette.colors} colorStops={palette.colors} showGrid={styleConfig.showGrid} showLabels={styleConfig.showLabels} initialView={spatialView} onViewChange={onSpatialViewChange} />
+    return <Interactive3DChart key={kind} kind={kind} data={data} colors={expandedPalette.colors} colorStops={palette.colors} showGrid={styleConfig.showGrid} showLabels={styleConfig.showLabels} initialView={spatialView} onViewChange={onSpatialViewChange} stageDock={stageDock} />
   }
   if (['area', 'sunburst', 'sankey', 'parallel', 'bump', 'pca', 'roc'].includes(chartType)) return <ScientificChart key={chartType} kind={chartType as ScientificKind} data={data} colors={palette.colors} styleConfig={styleConfig} positiveValue={rocPositive} onPositiveChange={onRocPositiveChange} />
   if (chartType === 'line') return <LineChartResult data={data} palette={expandedPalette} />
@@ -3402,7 +3413,7 @@ function VennChartResult({ data, palette }: { data: ChartPoint[]; palette: Chart
   const second = members.get(sets[1]) ?? new Set<string>()
   const intersection = new Set([...first].filter((member) => second.has(member)))
   const union = new Set([...first, ...second])
-  return <View className='result-content'><View className='venn-chart'>{sets.slice(0, 3).map((set, index) => <View className='venn-circle' key={set} style={{ left: `${index * 20 + 20}%`, background: `${palette.colors[index % palette.colors.length]}44`, borderColor: palette.colors[index % palette.colors.length] }}><Text>{set}</Text><Text>{members.get(set)?.size ?? 0}</Text></View>)}<View className='venn-intersection'><Text>{intersection.size}</Text></View></View><View className='venn-summary'><Text>并集 {union.size}</Text><Text>前两集合交集 {intersection.size}</Text><Text>集合 {sets.length} 个</Text></View><Text className='result-hint'>韦恩图只适合集合成员数据；图形中的数量来自成员 ID 去重后的集合运算。</Text></View>
+  return <View className='result-content'><View className={`venn-chart venn-count-${Math.min(sets.length, 3)}`}>{sets.slice(0, 3).map((set, index) => <View className='venn-circle' key={set} style={{ background: `${palette.colors[index % palette.colors.length]}44`, borderColor: palette.colors[index % palette.colors.length] }}><Text>{set}</Text><Text>{members.get(set)?.size ?? 0}</Text></View>)}<View className='venn-intersection'><Text>{intersection.size}</Text></View></View><View className='venn-summary'><Text>并集 {union.size}</Text><Text>前两集合交集 {intersection.size}</Text><Text>集合 {sets.length} 个</Text></View><Text className='result-hint'>韦恩图只适合集合成员数据；图形中的数量来自成员 ID 去重后的集合运算。</Text></View>
 }
 
 function WordCloudChartResult({ data, palette }: { data: ChartPoint[]; palette: ChartPalette }) {

@@ -2,6 +2,7 @@ import { type ReactNode } from 'react'
 
 type ChartExpandSession = {
   title: string
+  spatial: boolean
   renderChart: () => ReactNode
   renderStyle: () => ReactNode
 }

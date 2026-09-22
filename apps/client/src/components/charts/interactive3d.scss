@@ -7,13 +7,19 @@
 .spatial-actions .is-disabled { opacity: 0.4; }
 .spatial-series-tabs { margin-bottom: 8px; color: #667b96; font-size: 11px; }
 .spatial-series-tabs .active { background: #e5efff; }
-.spatial-viewport { position: relative; width: 100%; height: 360px; overflow: hidden; border-radius: 16px; background: radial-gradient(ellipse at 40% 25%, #fff, #edf3fb); box-shadow: inset 0 0 0 1px #dde7f3; cursor: grab; touch-action: none; user-select: none; }
+.spatial-viewport { position: relative; width: 100%; height: 360px; max-height: 480px; overflow: hidden; border-radius: 16px; background: radial-gradient(ellipse at 40% 25%, #fff, #edf3fb); box-shadow: inset 0 0 0 1px #dde7f3; cursor: grab; touch-action: none; user-select: none; }
 .spatial-viewport:active { cursor: grabbing; }
 /* #ifndef weapp */
 .spatial-viewport:focus-visible { outline: 2px solid #2563eb; outline-offset: 3px; }
 /* #endif */
-.spatial-canvas { display: block; }
+.spatial-canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
 .spatial-message { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; background: #f5f8fd; color: #506985; font-size: 13px; line-height: 1.8; text-align: center; }
+.spatial-dock-row { display: flex; justify-content: flex-end; width: 100%; margin-top: 8px; }
+.spatial-dock { display: flex; align-items: center; width: auto; max-width: 100%; gap: 4px; margin: 0; padding: 2px 8px 2px 4px; border-radius: 999px; background: rgba(255,255,255,.96); box-shadow: 0 2px 8px rgba(23,32,51,.14); box-sizing: border-box; }
+.spatial-dock-btn { display: flex; align-items: center; justify-content: center; width: auto; flex: none; margin: 0; padding: 4px 8px; border-radius: 999px; background: #e8f0fb; color: #2c5288; font-size: 11px; line-height: 1.4; }
+.spatial-dock-btn text, .spatial-dock-btn taro-text-core { width: auto; color: #2c5288; font-size: 11px; }
+.spatial-dock-label { width: 34px; flex: none; color: #35598c; font-size: 10px; line-height: 1; text-align: right; }
+.spatial-dock-slider { width: 84px; flex: none; margin: 0; }
 .spatial-status { display: flex; justify-content: space-between; flex-wrap: nowrap; gap: 6px; margin-top: 8px; color: #7589a3; font-size: 10px; }
 .spatial-status text, .spatial-status taro-text-core { flex: none; width: auto; }
 .spatial-legend { display: flex; max-height: 85px; overflow: auto; flex-wrap: wrap; gap: 8px 16px; padding: 12px 0; color: #46617e; font-size: 11px; }
