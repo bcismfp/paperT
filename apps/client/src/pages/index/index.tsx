@@ -12,6 +12,7 @@ import type { ScientificKind } from '../../components/charts/scientificScene'
 import { PageBackdrop } from '../../components/charts/PageBackdrop'
 import { ChartStage, PlayfulScene } from '../../components/charts/ChartStage'
 import { setChartExpandSession } from '../../components/charts/chartExpandSession'
+import { ColorPicker } from '../../components/charts/ColorPicker'
 import { semanticPalettes, recommendPalette, categoryColors, valueColor, readableInk } from '../../components/charts/colorDesign'
 import './index.scss'
 
@@ -1359,147 +1360,6 @@ function expandPaletteColors(colors: string[], dataCount: number) {
   })
 }
 
-type HsvColor = {
-  hue: number
-  saturation: number
-  value: number
-}
-
-function hexToHsv(hex: string): HsvColor {
-  const normalized = /^#[0-9a-fA-F]{6}$/.test(hex) ? hex.slice(1) : '2563eb'
-  const red = Number.parseInt(normalized.slice(0, 2), 16) / 255
-  const green = Number.parseInt(normalized.slice(2, 4), 16) / 255
-  const blue = Number.parseInt(normalized.slice(4, 6), 16) / 255
-  const max = Math.max(red, green, blue)
-  const min = Math.min(red, green, blue)
-  const delta = max - min
-  let hue = 0
-  if (delta) {
-    if (max === red) hue = 60 * (((green - blue) / delta) % 6)
-    else if (max === green) hue = 60 * ((blue - red) / delta + 2)
-    else hue = 60 * ((red - green) / delta + 4)
-  }
-  if (hue < 0) hue += 360
-  return { hue, saturation: max ? delta / max : 0, value: max }
-}
-
-function hsvToHex({ hue, saturation, value }: HsvColor) {
-  const chroma = value * saturation
-  const segment = hue / 60
-  const second = chroma * (1 - Math.abs((segment % 2) - 1))
-  const match = value - chroma
-  const [red, green, blue] = segment < 1 ? [chroma, second, 0] : segment < 2 ? [second, chroma, 0] : segment < 3 ? [0, chroma, second] : segment < 4 ? [0, second, chroma] : segment < 5 ? [second, 0, chroma] : [chroma, 0, second]
-  return `#${[red, green, blue].map((channel) => Math.round((channel + match) * 255).toString(16).padStart(2, '0')).join('')}`
-}
-
-function ColorPicker({ value, onChange }: { value: string; onChange: (value: string) => void }) {
-  const [hsv, setHsv] = useState<HsvColor>(() => hexToHsv(value))
-  const hsvRef = useRef(hsv)
-  const onChangeRef = useRef(onChange)
-  const dragMode = useRef<'sv' | 'hue' | null>(null)
-  const svRect = useRef({ left: 0, top: 0, width: 1, height: 1 })
-  const hueRect = useRef({ left: 0, top: 0, width: 1, height: 1 })
-  const pickerId = 'papert-color-picker'
-
-  useEffect(() => {
-    setHsv(hexToHsv(value))
-  }, [value])
-  hsvRef.current = hsv
-  onChangeRef.current = onChange
-
-  const measure = () => {
-    if (typeof document !== 'undefined') {
-      const svElement = document.getElementById(`${pickerId}-sv`)
-      const hueElement = document.getElementById(`${pickerId}-hue`)
-      if (svElement) {
-        const rect = svElement.getBoundingClientRect()
-        svRect.current = { left: rect.left, top: rect.top, width: rect.width || 1, height: rect.height || 1 }
-      }
-      if (hueElement) {
-        const rect = hueElement.getBoundingClientRect()
-        hueRect.current = { left: rect.left, top: rect.top, width: rect.width || 1, height: rect.height || 1 }
-      }
-      return
-    }
-    Taro.createSelectorQuery().select(`#${pickerId}-sv`).boundingClientRect().select(`#${pickerId}-hue`).boundingClientRect().exec((rects) => {
-      const sv = rects[0]
-      const hue = rects[1]
-      if (sv) svRect.current = { left: sv.left, top: sv.top, width: sv.width || 1, height: sv.height || 1 }
-      if (hue) hueRect.current = { left: hue.left, top: hue.top, width: hue.width || 1, height: hue.height || 1 }
-    })
-  }
-
-  useEffect(() => {
-    measure()
-  }, [])
-
-  const getPoint = (event: any) => event.touches?.[0] ?? event.changedTouches?.[0] ?? event
-  const updateColor = (event: any) => {
-    const point = getPoint(event)
-    if (!point || !dragMode.current) return
-    const clientX = point.clientX ?? point.pageX ?? point.x ?? 0
-    const clientY = point.clientY ?? point.pageY ?? point.y ?? 0
-    if (dragMode.current === 'sv') {
-      const saturation = Math.max(0, Math.min(1, (clientX - svRect.current.left) / svRect.current.width))
-      const nextValue = 1 - Math.max(0, Math.min(1, (clientY - svRect.current.top) / svRect.current.height))
-      const next = { ...hsvRef.current, saturation, value: nextValue }
-      setHsv(next)
-      onChangeRef.current(hsvToHex(next))
-    } else {
-      const hue = Math.max(0, Math.min(360, ((clientX - hueRect.current.left) / hueRect.current.width) * 360))
-      const next = { ...hsvRef.current, hue }
-      setHsv(next)
-      onChangeRef.current(hsvToHex(next))
-    }
-  }
-
-  const beginDrag = (mode: 'sv' | 'hue') => {
-    measure()
-    dragMode.current = mode
-  }
-  const endDrag = () => { dragMode.current = null }
-
-  useEffect(() => {
-    if (typeof document === 'undefined') return
-    const svElement = document.getElementById(`${pickerId}-sv`)
-    const hueElement = document.getElementById(`${pickerId}-hue`)
-    const bindMouse = (element: HTMLElement | null, mode: 'sv' | 'hue') => {
-      if (!element) return () => undefined
-      const onMouseDown = (event: MouseEvent) => {
-        event.preventDefault()
-        beginDrag(mode)
-      }
-      element.addEventListener('mousedown', onMouseDown)
-      return () => {
-        element.removeEventListener('mousedown', onMouseDown)
-      }
-    }
-    const unbindSv = bindMouse(svElement, 'sv')
-    const unbindHue = bindMouse(hueElement, 'hue')
-    const onMouseMove = (event: MouseEvent) => updateColor(event)
-    const onMouseUp = () => endDrag()
-    window.addEventListener('mousemove', onMouseMove)
-    window.addEventListener('mouseup', onMouseUp)
-    window.addEventListener('blur', onMouseUp)
-    return () => {
-      unbindSv()
-      unbindHue()
-      window.removeEventListener('mousemove', onMouseMove)
-      window.removeEventListener('mouseup', onMouseUp)
-      window.removeEventListener('blur', onMouseUp)
-    }
-  }, [])
-
-  return <View className='drag-color-picker'>
-    <View id={`${pickerId}-sv`} className='color-saturation-box' style={{ background: `linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, hsl(${hsv.hue}, 100%, 50%))` }} onTouchStart={() => beginDrag('sv')} onTouchMove={updateColor} onTouchEnd={endDrag} onTouchCancel={endDrag}>
-      <View className='color-sv-handle' style={{ left: `${hsv.saturation * 100}%`, top: `${(1 - hsv.value) * 100}%`, background: hsvToHex(hsv) }} />
-    </View>
-    <View id={`${pickerId}-hue`} className='color-hue-track' onTouchStart={() => beginDrag('hue')} onTouchMove={updateColor} onTouchEnd={endDrag} onTouchCancel={endDrag}>
-      <View className='color-hue-handle' style={{ left: `${(hsv.hue / 360) * 100}%`, background: hsvToHex({ hue: hsv.hue, saturation: 1, value: 1 }) }} />
-    </View>
-  </View>
-}
-
 const chartExportCanvasId = 'paperT-chart-export'
 const customPaletteStorageKey = 'papert.chart.custom-palettes.v1'
 const analysisRecipeStorageKey = 'papert.analysis.recipe.v1'
@@ -1584,6 +1444,12 @@ function IndexPage() {
   let [chartZoom, setChartZoom] = useState(100)
   let [chartSettings, setChartSettings] = useState(false)
   let [weappExpandOpen, setWeappExpandOpen] = useState(false)
+  let [weappExportCanvas, setWeappExportCanvas] = useState(false)
+  // 导出画布是原生组件，平时挂在页面上会挡住点击，只在导出时挂上。
+  let mountWeappExportCanvas = (draw: () => void) => {
+    setWeappExportCanvas(true)
+    setTimeout(() => Taro.nextTick(draw), 50)
+  }
   let closeExpanded = () => { setChartExpanded(false); setChartZoom(100); setChartSettings(false) }
   useDidShow(() => { setWeappExpandOpen(false) })
   useEffect(() => {
@@ -1947,18 +1813,21 @@ function IndexPage() {
         let compact = triple
           ? composeSpatialTripleFigure(spatialKind, sortedChartData, colors, chartPalette.colors, style, view.seriesFilter, { panelWidth: 400, panelHeight: 480 })
           : composeSpatialFigure(spatialKind, sortedChartData, view.camera, colors, chartPalette.colors, style, view.seriesFilter, { panelWidth: 1200, panelHeight: 560 })
-        let context = Taro.createCanvasContext(chartExportCanvasId)
-        paintSpatialShapes(context, compact.shapes)
-        context.draw(false, () => {
-          void Taro.canvasToTempFilePath({
-            canvasId: chartExportCanvasId,
-            x: 0,
-            y: 0,
-            width: Math.min(compact.width, 1200),
-            height: Math.min(compact.height, 720),
-            destWidth: Math.min(compact.width, 1200) * 2,
-            destHeight: Math.min(compact.height, 720) * 2,
-          }).then(({ tempFilePath }) => Taro.saveImageToPhotosAlbum({ filePath: tempFilePath }))
+        mountWeappExportCanvas(() => {
+          let context = Taro.createCanvasContext(chartExportCanvasId)
+          paintSpatialShapes(context, compact.shapes)
+          context.draw(false, () => {
+            void Taro.canvasToTempFilePath({
+              canvasId: chartExportCanvasId,
+              x: 0,
+              y: 0,
+              width: Math.min(compact.width, 1200),
+              height: Math.min(compact.height, 720),
+              destWidth: Math.min(compact.width, 1200) * 2,
+              destHeight: Math.min(compact.height, 720) * 2,
+            }).then(({ tempFilePath }) => Taro.saveImageToPhotosAlbum({ filePath: tempFilePath }))
+              .finally(() => setWeappExportCanvas(false))
+          })
         })
         setNotice(triple ? '已保存三视图 PNG，可插入文档。' : '已保存当前视角 PNG。文档中无法旋转，请先调好角度。')
         return
@@ -1985,7 +1854,7 @@ function IndexPage() {
     }
     if (Taro.getEnv() === Taro.ENV_TYPE.WEAPP) {
       if (format === 'svg' || format === 'triple-svg') setNotice('小程序端使用 PNG 保存图片，已自动切换为高清 PNG。')
-      exportChartToWeapp(sortedChartData, chartType, chartPalette)
+      mountWeappExportCanvas(() => exportChartToWeapp(sortedChartData, chartType, chartPalette, () => setWeappExportCanvas(false)))
       return
     }
     if (typeof document === 'undefined' || typeof URL === 'undefined') {
@@ -2161,13 +2030,13 @@ function IndexPage() {
             <Text className='notice-icon'>i</Text>
             <Text>{notice}</Text>
           </View>
-          {!weappExpandOpen && <Canvas canvasId={chartExportCanvasId} className='export-canvas' />}
+          {weappExportCanvas && !weappExpandOpen && <Canvas canvasId={chartExportCanvasId} width='1200' height='720' className='export-canvas' style={{ position: 'fixed', top: '0', left: '-2400px', width: '1200px', height: '720px' }} />}
         </View>
       </View>
     </View>
   )
 }
-function exportChartToWeapp(data: ChartPoint[], chartType: ChartType, palette: ChartPalette) {
+function exportChartToWeapp(data: ChartPoint[], chartType: ChartType, palette: ChartPalette, onDone?: () => void) {
   const width = 1200
   const height = 720
   const padding = 90
@@ -2654,6 +2523,7 @@ function exportChartToWeapp(data: ChartPoint[], chartType: ChartType, palette: C
     }).then(({ tempFilePath }) => Taro.saveImageToPhotosAlbum({ filePath: tempFilePath }))
       .then(() => Taro.showToast({ title: '图片已保存', icon: 'success' }))
       .catch(() => Taro.showToast({ title: '保存失败，请检查相册权限', icon: 'none' }))
+      .finally(() => onDone?.())
   })
 }
 
@@ -2779,6 +2649,27 @@ function ChartToolbar({
   const [activeCustomColorIndex, setActiveCustomColorIndex] = useState(0)
   const [showAllPalettes, setShowAllPalettes] = useState(false)
   const [controlPanel, setControlPanel] = useState<'charts' | 'mapping' | 'style'>(styleOnly ? 'style' : 'charts')
+  // 用系统弹窗输入，避免在页面里挂原生输入框后无法点击。
+  let askText = (title: string, content: string, placeholder: string, onConfirm: (value: string) => void) => {
+    let options = {
+      title,
+      content,
+      editable: true,
+      placeholderText: placeholder,
+      success: (result: { confirm: boolean; content?: string }) => {
+        let value = result.content?.trim()
+        if (result.confirm && value) onConfirm(value)
+      },
+    }
+    void Taro.showModal(options as Parameters<typeof Taro.showModal>[0])
+  }
+  let editPaletteName = () => askText('配色名称', customPaletteName, '我的配色', (value) => onCustomPaletteNameChange(value.slice(0, 20)))
+  let editCustomHex = (index: number, color: string) => {
+    setActiveCustomColorIndex(index)
+    askText('颜色值', color, '#2563eb', (raw) => {
+      if (/^#?[0-9a-fA-F]{6}$/.test(raw)) onCustomColorChange(index, raw.startsWith('#') ? raw : `#${raw}`)
+    })
+  }
   const chartTypeGroups: Array<{ label: string; items: Array<{ type: ChartType; label: string }> }> = [
     { label: '比较', items: [{ type: 'bar', label: '柱状' }, { type: 'horizontal-bar', label: '横向柱状' }, { type: 'matrix', label: '矩阵热力图' }, { type: 'lollipop', label: '棒棒糖' }, { type: 'dumbbell', label: '哑铃' }] },
     { label: '趋势', items: [{ type: 'line', label: '折线' }, { type: 'area', label: '面积' }, { type: 'step', label: '阶梯' }] },
@@ -2821,20 +2712,17 @@ function ChartToolbar({
             <Text>{item.label}</Text>
             <Text className='delete-palette' onClick={(event) => { event.stopPropagation(); onDeleteCustomPalette(item.id) }}>×</Text>
           </View>)}
-          <View className={paletteId === 'custom-draft' ? 'palette-option active' : 'palette-option'} onClick={() => onPaletteChange('custom-draft')}>
+          <View className={paletteId === 'custom-draft' ? 'palette-option active' : 'palette-option'} hoverClass='none' onClick={() => onPaletteChange('custom-draft')}>
             <View className='palette-swatches'>{customColors.slice(0, 5).map((color) => <View className='palette-swatch' style={{ background: color }} key={color} />)}</View>
             <Text>新建自定义</Text>
           </View>
         </View>
         <View className='palette-tools'><Button onClick={() => setShowAllPalettes(value => !value)}>{showAllPalettes ? '收起更多主题' : '更多单色主题'}</Button></View>
         {paletteId === 'custom-draft' && <View className='custom-colors'>
-          <Input className='custom-palette-name' value={customPaletteName} maxlength={20} onInput={(event) => onCustomPaletteNameChange(event.detail.value)} />
-          {customColors.map((color, index) => <View className={activeCustomColorIndex === index ? 'custom-color active' : 'custom-color'} key={`${index}-${color}`} onClick={() => setActiveCustomColorIndex(index)}>
-            <View className='custom-color-dot' style={{ background: color }} />
-            <Input className='custom-color-input' value={color} maxlength={7} onInput={(event) => {
-              const raw = event.detail.value.trim()
-              if (/^#?[0-9a-fA-F]{0,6}$/.test(raw)) onCustomColorChange(index, raw ? (raw.startsWith('#') ? raw : `#${raw}`) : '#')
-            }} />
+          <View className='custom-palette-name' onClick={editPaletteName}><Text>{customPaletteName || '我的配色'}</Text></View>
+          {customColors.map((color, index) => <View className={activeCustomColorIndex === index ? 'custom-color active' : 'custom-color'} key={index}>
+            <View className='custom-color-dot' style={{ background: color }} onClick={() => setActiveCustomColorIndex(index)} />
+            <View className='custom-color-input' onClick={() => editCustomHex(index, color)}><Text>{color}</Text></View>
           </View>)}
           <Text className='custom-color-caption'>当前编辑第 {activeCustomColorIndex + 1} 个颜色：拖动上方色块调整明度/饱和度，拖动下方色条调整色相</Text>
           <ColorPicker value={customColors[activeCustomColorIndex] ?? '#2563eb'} onChange={(color) => onCustomColorChange(activeCustomColorIndex, color)} />
