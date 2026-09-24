@@ -6,11 +6,16 @@ import os
 import signal
 import threading
 import time
+from email import policy
+from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+from papert_worker.citation_check import CitationCheckError, MAX_DOCX_BYTES, check_docx
+
 
 LOGGER = logging.getLogger("papert-worker")
+MAX_MULTIPART_OVERHEAD = 1024 * 1024
 
 
 class HealthHandler(BaseHTTPRequestHandler):
@@ -28,6 +33,99 @@ class HealthHandler(BaseHTTPRequestHandler):
         }
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self) -> None:  # noqa: N802 - name required by BaseHTTPRequestHandler
+        if self.path != "/api/v1/citation-check":
+            self.send_error(404, "not found")
+            return
+
+        raw_length = self.headers.get("Content-Length")
+        transfer_encoding = self.headers.get("Transfer-Encoding", "").lower()
+        is_chunked = transfer_encoding.split(",")[-1].strip() == "chunked"
+        if raw_length is None and not is_chunked:
+            self._send_json(411, {"error": "上传请求缺少文件长度。"})
+            return
+        if raw_length is not None:
+            try:
+                content_length = int(raw_length)
+            except ValueError:
+                self._send_json(400, {"error": "上传请求长度无效。"})
+                return
+            if content_length <= 0:
+                self._send_json(400, {"error": "上传文件为空。"})
+                return
+            if content_length > MAX_DOCX_BYTES + MAX_MULTIPART_OVERHEAD:
+                self._send_json(413, {"error": "上传内容超过限制，DOCX 文件不能大于 10 MB。"})
+                return
+
+        content_type = self.headers.get("Content-Type", "")
+        if "multipart/form-data" not in content_type.lower():
+            self._send_json(400, {"error": "请通过文件上传方式提交 DOCX。"})
+            return
+
+        try:
+            body = self._read_multipart_body(is_chunked)
+            envelope = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("utf-8")
+            message = BytesParser(policy=policy.default).parsebytes(envelope + body)
+            if not message.is_multipart():
+                raise CitationCheckError("上传内容格式无效，请重试。")
+            uploaded_part = next(
+                (part for part in message.iter_parts() if part.get_param("name", header="content-disposition") == "file"),
+                None,
+            )
+            if uploaded_part is None:
+                raise CitationCheckError("没有收到名为 file 的 DOCX 文件。")
+            filename = uploaded_part.get_filename() or "document.docx"
+            content = uploaded_part.get_payload(decode=True) or b""
+            result = check_docx(filename, content)
+        except CitationCheckError as error:
+            self._send_json(error.status, {"error": str(error)})
+            return
+        except Exception:
+            LOGGER.exception("DOCX citation check failed")
+            self._send_json(400, {"error": "DOCX 解析失败，请确认文件能在 Word 或 WPS 中打开后重试。"})
+            return
+        self._send_json(200, result)
+
+    def _read_multipart_body(self, is_chunked: bool) -> bytes:
+        maximum = MAX_DOCX_BYTES + MAX_MULTIPART_OVERHEAD
+        if not is_chunked:
+            content_length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(content_length)
+            if len(body) != content_length:
+                raise CitationCheckError("上传文件未完整接收，请重试。")
+            return body
+
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            size_line = self.rfile.readline(128).strip().split(b";", 1)[0]
+            try:
+                chunk_size = int(size_line, 16)
+            except ValueError as error:
+                raise CitationCheckError("上传请求分块格式无效。") from error
+            if chunk_size == 0:
+                while self.rfile.readline(8192) not in {b"\r\n", b"\n", b""}:
+                    pass
+                break
+            total += chunk_size
+            if total > maximum:
+                raise CitationCheckError("上传内容超过限制，DOCX 文件不能大于 10 MB。", 413)
+            chunk = self.rfile.read(chunk_size)
+            if len(chunk) != chunk_size or self.rfile.read(2) != b"\r\n":
+                raise CitationCheckError("上传文件未完整接收，请重试。")
+            chunks.append(chunk)
+        if total == 0:
+            raise CitationCheckError("上传文件为空。")
+        return b"".join(chunks)
+
+    def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()

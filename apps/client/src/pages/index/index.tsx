@@ -14,6 +14,10 @@ import { ChartStage, PlayfulScene } from '../../components/charts/ChartStage'
 import { setChartExpandSession } from '../../components/charts/chartExpandSession'
 import { ColorPicker } from '../../components/charts/ColorPicker'
 import { semanticPalettes, recommendPalette, categoryColors, valueColor, readableInk } from '../../components/charts/colorDesign'
+import { citationKindOptions, createCitationRecord, exportCitationsBibtex, exportCitationsCsv, exportCitationsRis, formatCitationList, parseCitationInput, reviewCitationRecords } from '../../features/citation/citationCore'
+import type { CitationRecord, CitationResult, CitationStyle } from '../../features/citation/citationCore'
+import { checkCitationDocument } from '../../features/citation/documentCheckCore'
+import type { CitationDocumentCheck } from '../../features/citation/documentCheckCore'
 import './index.scss'
 
 type ToolMode = 'chart' | 'analysis' | 'citation' | 'document-check'
@@ -413,21 +417,14 @@ type AnalysisFileInfo = {
 const analysisFileExtensions = ['csv', 'tsv', 'txt', 'xlsx', 'xls']
 const analysisMaxFileBytes = 10 * 1024 * 1024
 const analysisMaxInputCharacters = 200000
+const citationFileExtensions = ['ris', 'bib', 'bibtex', 'csv', 'txt']
+const citationMaxFileBytes = 2 * 1024 * 1024
+const citationMaxInputCharacters = 200000
+const citationStorageKey = 'papert.citations.library.v1'
+const citationDocxMaxFileBytes = 10 * 1024 * 1024
+const documentCheckMaxInputCharacters = 200000
 
-type CitationResult = {
-  items: string[]
-  duplicates: number
-  warnings: string[]
-}
-
-type DocumentResult = {
-  characters: number
-  words: number
-  paragraphs: number
-  citations: number
-  unclosedBrackets: boolean
-  duplicateSentences: string[]
-}
+type DocumentResult = CitationDocumentCheck
 
 // 基础功能在端侧完成；API 仅用于可选的任务记录同步，未启动时不影响使用。
 const API_BASE = 'http://localhost:8080'
@@ -441,22 +438,62 @@ const tools: Array<{
 }> = [
   { mode: 'chart', kind: 'chart', icon: '▥', title: '生成图表', description: '把数字快速变成清晰图表' },
   { mode: 'analysis', kind: 'analysis', icon: '⌁', title: '分析数据', description: '均值、缺失和分布一眼看懂' },
-  { mode: 'citation', kind: 'citation', icon: '❞', title: '整理引用', description: '去重、检查年份和统一列表' },
-  { mode: 'document-check', kind: 'document-check', icon: '✓', title: '检查文档', description: '发现重复、断号和格式问题' },
+  { mode: 'citation', kind: 'citation', icon: '❞', title: '整理引用', description: '导入题录、核对字段、去重并导出' },
+  { mode: 'document-check', kind: 'document-check', icon: '✓', title: '检查文档', description: '核对正文引用与文末参考文献' },
 ]
 
 const examples: Record<ToolMode, string> = {
   chart: '类别,数值\n实验组,86\n对照组,72\n预实验,64\n复测,91\n第一周,58\n第二周,63\n第三周,71\n第四周,76\n第五周,82\n第六周,88\n第七周,93\n第八周,97',
   analysis: '年级,组别,成绩,学习时长\n大一,实验组,86,12\n大一,实验组,91,14\n大一,对照组,72,8\n大一,对照组,76,9\n大二,实验组,88,13\n大二,实验组,95,16\n大二,对照组,79,10\n大二,对照组,83,11\n大三,实验组,92,15\n大三,对照组,81,9',
   citation: '[1] 王明. 大学生学习行为研究[J]. 教育研究, 2023, 44(2): 12-18.\n[2] Smith J. Digital learning and student performance[J]. 2022.\n[2] Smith J. Digital learning and student performance[J]. 2022.\n[3] 李华, 张伟. 混合式教学效果评价[J]. 现代教育技术, 2021, 31(4): 55-62.\n[4] 陈晓. 学习分析在高校教学中的应用[M]. 北京: 高等教育出版社, 2020.\n[5] Zhao L. Student engagement in online courses[J]. 2019.\n[6] 周宁. 教育数据治理研究[D]. 上海: 华东师范大学, 2018.\n[7] 未知作者. 一条待补充的引用',
-  'document-check': '研究显示，数字化工具能够提升学习效率。[1] 但是工具的使用效果取决于学习目标。\n\n研究显示，数字化工具能够提升学习效率。[1] 但是工具的使用效果取决于学习目标。\n\n在课程实验中，实验组的平均成绩从 72 分提升到 86 分。参考文献编号应当连续。\n\n最后需要人工确认引用来源、格式和原文语义，工具只提供提交前的基础检查。',
+  'document-check': '研究显示，数字化工具能够提升学习效率[1]。后续研究也指出，工具效果取决于学习目标[2–3]。\n\n参考文献\n[1] 王明. 大学生学习行为研究[J]. 教育研究, 2023, 44(2): 12-18.\n[2] Smith J. Digital learning and student performance[J]. 2022.\n[3] 李华. 混合式教学效果评价[J]. 现代教育技术, 2021, 31(4): 55-62.',
 }
 
 const placeholders: Record<ToolMode, string> = {
   chart: '粘贴两列数据，或粘贴带有明确数字的文字，例如：\n类别,数值\n实验组,86\n对照组,72\n\n也支持：实验组达到 86',
   analysis: '粘贴表格数据，首行可作为表头。支持 CSV、制表符、分号或逐行数字，例如：\n组别\t成绩\n实验组\t86\n对照组\t72',
-  citation: '每行一条参考文献，支持从知网、Google Scholar 等复制题录。',
-  'document-check': '粘贴需要检查的段落或全文片段，当前支持基础格式与重复检查。',
+  citation: '每行一条题录；也可直接粘贴 RIS、BibTeX，或带表头的 CSV。识别后请核对字段。',
+  'document-check': '粘贴全文，或上传 DOCX。为获得可靠的对应结果，请包含“参考文献”标题和可读取的文字编号，例如：\n\n正文引用[1]。\n\n参考文献\n[1] 作者. 题名[J]. 刊名, 年份。',
+}
+
+function parseCitationCheckResponse(value: unknown): CitationDocumentCheck {
+  let result: unknown = value
+  if (typeof result === 'string') {
+    try { result = JSON.parse(result) } catch { throw new Error('检查服务返回了无法读取的结果。') }
+  }
+  if (!result || typeof result !== 'object' || !Array.isArray((result as CitationDocumentCheck).issues)) {
+    throw new Error('检查服务返回的结果格式不完整。')
+  }
+  return result as CitationDocumentCheck
+}
+
+function documentIssueLabel(code: string) {
+  const labels: Record<string, string> = {
+    citation_without_reference: '正文引用缺少文末条目',
+    reference_not_cited: '文末条目未在正文引用',
+    duplicate_reference_number: '文末编号重复',
+    reference_number_gap: '文末编号断号',
+    possible_duplicate_reference: '疑似重复条目',
+    reference_section_not_found: '未找到参考文献标题',
+    reference_entries_not_found: '未识别到编号条目',
+    no_numeric_citations: '未识别到数字引用',
+  }
+  return labels[code] ?? '引用检查提示'
+}
+
+function formatDocumentCheckReport(result: CitationDocumentCheck) {
+  const lines = [
+    `paperT 引用检查清单${result.sourceName ? ` · ${result.sourceName}` : ''}`,
+    `正文引用编号：${result.citedNumbers.length ? result.citedNumbers.join(', ') : '未识别到'}；文末条目：${result.referenceEntryCount}`,
+    '',
+    ...result.issues.map((issue) => {
+      const position = issue.paragraph ? `（第 ${issue.paragraph} ${result.sourceName ? '段' : '行'}）` : ''
+      return `【${documentIssueLabel(issue.code)}】${position}${issue.message}${issue.excerpt ? `\n  ${issue.excerpt}` : ''}`
+    }),
+    '',
+    '本清单只核对顺序编码制的文中编号与文末条目，不判断文献真实性或引用内容是否支持正文。',
+  ]
+  return lines.join('\n')
 }
 
 function parseChartPoints(source: string): ChartPoint[] {
@@ -1265,51 +1302,6 @@ function parseAnalysisFileContent(content: string | ArrayBuffer, fileName: strin
   return text
 }
 
-function organizeCitations(source: string): CitationResult {
-  const lines = source.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
-  const seen = new Set<string>()
-  const items: string[] = []
-  let duplicates = 0
-  const warnings: string[] = []
-
-  lines.forEach((line) => {
-    const normalized = line.toLocaleLowerCase().replace(/[\s，。,.、:：;；]+/g, '')
-    if (seen.has(normalized)) {
-      duplicates += 1
-      return
-    }
-    seen.add(normalized)
-    items.push(line)
-    if (!/\b(?:19|20)\d{2}\b/.test(line)) warnings.push(`第 ${items.length} 条缺少四位年份`)
-    if (line.length < 18) warnings.push(`第 ${items.length} 条信息可能不完整`)
-  })
-
-  return { items, duplicates, warnings: Array.from(new Set(warnings)) }
-}
-
-function inspectDocument(source: string): DocumentResult {
-  const sentences = source
-    .split(/[。！？.!?]+/)
-    .map((sentence) => sentence.replace(/\s+/g, '').trim())
-    .filter((sentence) => sentence.length >= 12)
-  const counts = new Map<string, number>()
-  sentences.forEach((sentence) => counts.set(sentence, (counts.get(sentence) ?? 0) + 1))
-  const duplicateSentences = Array.from(counts.entries())
-    .filter(([, count]) => count > 1)
-    .map(([sentence]) => sentence)
-  const leftBrackets = (source.match(/[([{【（]/g) ?? []).length
-  const rightBrackets = (source.match(/[)\]}】）]/g) ?? []).length
-
-  return {
-    characters: source.replace(/\s/g, '').length,
-    words: source.trim() ? source.trim().split(/\s+/).length : 0,
-    paragraphs: source.split(/\r?\n\s*\r?\n/).filter((paragraph) => paragraph.trim()).length,
-    citations: (source.match(/\[\d+\]/g) ?? []).length,
-    unclosedBrackets: leftBrackets !== rightBrackets,
-    duplicateSentences,
-  }
-}
-
 function formatNumber(value: number) {
   return Number.isInteger(value) ? String(value) : value.toFixed(2)
 }
@@ -1434,6 +1426,19 @@ function exportAnalysisText(content: string, filename: string, onMessage: (messa
   onMessage(`已导出当前范围：${filename}`)
 }
 
+function exportCitationText(content: string, filename: string, onMessage: (message: string) => void) {
+  if (Taro.getEnv() === Taro.ENV_TYPE.WEAPP) {
+    Taro.setClipboardData({ data: content, success: () => onMessage(`内容已复制，可粘贴到文件中保存为 ${filename}。`), fail: () => onMessage('复制失败，请重试。') })
+    return
+  }
+  if (typeof document === 'undefined' || typeof URL === 'undefined') {
+    onMessage('当前端无法下载文件，请复制格式化结果。')
+    return
+  }
+  downloadBlob(new Blob([content], { type: 'text/plain;charset=utf-8' }), filename)
+  onMessage(`已导出 ${filename}`)
+}
+
 function exportAnalysisCsv(data: AnalysisResult, filename: string, onMessage: (message: string) => void) {
   exportAnalysisText(getAnalysisCsv(data), filename, onMessage)
 }
@@ -1487,6 +1492,12 @@ function IndexPage() {
   const [chartFile, setChartFile] = useState<AnalysisFileInfo | null>(null)
   const [chartFileLoading, setChartFileLoading] = useState(false)
   const [analysisFileLoading, setAnalysisFileLoading] = useState(false)
+  const [citationFileLoading, setCitationFileLoading] = useState(false)
+  const [citationFile, setCitationFile] = useState<AnalysisFileInfo | null>(null)
+  const [documentFileLoading, setDocumentFileLoading] = useState(false)
+  const [documentFile, setDocumentFile] = useState<AnalysisFileInfo | null>(null)
+  const [citationFormat, setCitationFormat] = useState<CitationStyle>('gbt')
+  const [citationLibraryReady, setCitationLibraryReady] = useState(false)
   const resultPanelRef = useRef<HTMLElement | null>(null)
   const spatialViewRef = useRef<{ camera: Camera; seriesFilter: string | null }>({ camera: initialCamera, seriesFilter: null })
 
@@ -1502,6 +1513,66 @@ function IndexPage() {
   }
   const [citationData, setCitationData] = useState<CitationResult | null>(null)
   const [documentData, setDocumentData] = useState<DocumentResult | null>(null)
+
+  useEffect(() => {
+    try {
+      const saved = Taro.getStorageSync(citationStorageKey)
+      if (saved && Array.isArray(saved.records)) setCitationData(reviewCitationRecords(saved.records as CitationRecord[], saved.inputFormat ?? 'text'))
+    } catch {
+      // 本地引用库不可用时仍可直接粘贴和整理。
+    } finally {
+      setCitationLibraryReady(true)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!citationLibraryReady || !citationData) return
+    const timer = setTimeout(() => {
+      try {
+        Taro.setStorageSync(citationStorageKey, { records: citationData.records, inputFormat: citationData.inputFormat })
+      } catch {
+        // 超出本地存储上限时不影响当前会话的引用整理。
+      }
+    }, 400)
+    return () => clearTimeout(timer)
+  }, [citationData, citationLibraryReady])
+
+  const updateCitationRecord = (id: string, patch: Partial<CitationRecord>) => {
+    setCitationData((current) => current ? reviewCitationRecords(current.records.map((record) => record.id === id ? { ...record, ...patch, raw: '' } : record), current.inputFormat) : current)
+  }
+  const addCitationRecord = () => {
+    setCitationData((current) => {
+      const previous = current ?? { records: [], duplicates: 0, warnings: [], inputFormat: 'text' as const }
+      return reviewCitationRecords([...previous.records, createCitationRecord(previous.records.length)], previous.inputFormat)
+    })
+    setNotice('已新增空白题录。请补齐作者、题名和年份；缺失信息不会自动猜测。')
+  }
+  const removeCitationDuplicates = () => {
+    setCitationData((current) => current ? reviewCitationRecords(current.records.filter((record) => !record.duplicateOf), current.inputFormat) : current)
+    setNotice('已移除标记为重复的记录。请先确认重复判断符合你的文献。')
+  }
+  const deleteCitationRecord = (id: string) => {
+    setCitationData((current) => current ? reviewCitationRecords(current.records.filter((record) => record.id !== id), current.inputFormat) : current)
+  }
+  const copyCitationOutput = () => {
+    if (!citationData) return
+    const output = formatCitationList(citationData.records, citationFormat)
+    if (!output) { setNotice('当前没有可复制的引用条目。'); return }
+    Taro.setClipboardData({ data: output, success: () => setNotice('已复制整理后的引用列表。'), fail: () => setNotice('复制失败，请重试。') })
+  }
+  const copyDocumentCheckReport = () => {
+    if (!documentData) return
+    exportCitationText(formatDocumentCheckReport(documentData), '引用检查清单.txt', setNotice)
+  }
+  const exportCitationFormat = (format: 'ris' | 'bibtex' | 'csv') => {
+    if (!citationData) return
+    const exporters = {
+      ris: { content: exportCitationsRis(citationData.records), filename: 'references.ris' },
+      bibtex: { content: exportCitationsBibtex(citationData.records), filename: 'references.bib' },
+      csv: { content: exportCitationsCsv(citationData.records), filename: 'references.csv' },
+    }
+    exportCitationText(exporters[format].content, exporters[format].filename, setNotice)
+  }
 
   useEffect(() => {
     if (typeof document === 'undefined' || typeof window === 'undefined') return
@@ -1667,6 +1738,119 @@ function IndexPage() {
     }
   }
 
+  const chooseCitationFile = async () => {
+    if (mode !== 'citation' || citationFileLoading) return
+    setCitationFileLoading(true)
+    try {
+      let fileName = ''
+      let fileSize = 0
+      let content = ''
+      if (Taro.getEnv() === Taro.ENV_TYPE.WEAPP) {
+        const result = await Taro.chooseMessageFile({ count: 1, type: 'file', extension: citationFileExtensions })
+        const file = result.tempFiles[0]
+        if (!file) return
+        fileName = file.name
+        fileSize = file.size
+        if (fileSize > citationMaxFileBytes) throw new Error(`文件超过 ${formatFileSize(citationMaxFileBytes)}，请先拆分后导入。`)
+        content = await new Promise<string>((resolve, reject) => {
+          Taro.getFileSystemManager().readFile({
+            filePath: file.path,
+            encoding: 'utf8',
+            success: (readResult) => resolve(String(readResult.data ?? '')),
+            fail: (error) => reject(new Error(error.errMsg)),
+          })
+        })
+      } else {
+        if (typeof document === 'undefined') throw new Error('当前端暂不支持选择本地文件。')
+        const file = await new Promise<File | null>((resolve) => {
+          const chooser = document.createElement('input')
+          chooser.type = 'file'
+          chooser.accept = citationFileExtensions.map((extension) => '.' + extension).join(',')
+          chooser.onchange = () => resolve(chooser.files?.[0] ?? null)
+          chooser.click()
+        })
+        if (!file) return
+        fileName = file.name
+        fileSize = file.size
+        if (fileSize > citationMaxFileBytes) throw new Error(`文件超过 ${formatFileSize(citationMaxFileBytes)}，请先拆分后导入。`)
+        content = await file.text()
+      }
+      if (content.length > citationMaxInputCharacters) throw new Error(`文件内容超过 ${citationMaxInputCharacters.toLocaleString()} 个字符，请拆分后导入。`)
+      const result = parseCitationInput(content)
+      setToolInput('citation', content)
+      setCitationFile({ name: fileName, size: fileSize })
+      setCitationData(result)
+      setNotice(`已导入 ${fileName}：识别出 ${result.records.length} 条记录，发现 ${result.duplicates} 条疑似重复。`)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (!/cancel|取消/i.test(message)) setNotice(`读取引用文件失败：${message}`)
+    } finally {
+      setCitationFileLoading(false)
+    }
+  }
+
+  const chooseDocumentFile = async () => {
+    if (mode !== 'document-check' || documentFileLoading) return
+    setDocumentFileLoading(true)
+    setDocumentData(null)
+    try {
+      let fileName = ''
+      let fileSize = 0
+      let checked: CitationDocumentCheck
+      if (Taro.getEnv() === Taro.ENV_TYPE.WEAPP) {
+        const result = await Taro.chooseMessageFile({ count: 1, type: 'file', extension: ['docx'] })
+        const file = result.tempFiles[0]
+        if (!file) return
+        fileName = file.name
+        fileSize = file.size
+        if (fileSize > citationDocxMaxFileBytes) throw new Error('DOCX 文件不能大于 10 MB。')
+        const upload = await Taro.uploadFile({
+          url: `${API_BASE}/api/v1/citation-check`,
+          filePath: file.path,
+          name: 'file',
+        })
+        let payload: unknown
+        try { payload = typeof upload.data === 'string' ? JSON.parse(upload.data) : upload.data } catch { payload = null }
+        if (upload.statusCode < 200 || upload.statusCode >= 300) {
+          throw new Error(payload && typeof payload === 'object' && 'error' in payload ? String((payload as { error: unknown }).error) : 'DOCX 检查失败，请稍后重试。')
+        }
+        checked = parseCitationCheckResponse(payload)
+      } else {
+        if (typeof document === 'undefined') throw new Error('当前端暂不支持选择本地文件。')
+        const file = await new Promise<File | null>((resolve) => {
+          const chooser = document.createElement('input')
+          chooser.type = 'file'
+          chooser.accept = '.docx'
+          chooser.onchange = () => resolve(chooser.files?.[0] ?? null)
+          chooser.click()
+        })
+        if (!file) return
+        fileName = file.name
+        fileSize = file.size
+        if (fileSize > citationDocxMaxFileBytes) throw new Error('DOCX 文件不能大于 10 MB。')
+        const form = new FormData()
+        form.append('file', file, file.name)
+        const response = await fetch(`${API_BASE}/api/v1/citation-check`, { method: 'POST', body: form })
+        const payload = await response.json().catch(() => null)
+        if (!response.ok) {
+          throw new Error(payload && typeof payload === 'object' && 'error' in payload ? String(payload.error) : 'DOCX 检查失败，请稍后重试。')
+        }
+        checked = parseCitationCheckResponse(payload)
+      }
+      setToolInput('document-check', '')
+      setDocumentFile({ name: fileName, size: fileSize })
+      setDocumentData(checked)
+      const errors = checked.issues.filter((issue) => issue.severity === 'error').length
+      const warnings = checked.issues.filter((issue) => issue.severity === 'warning').length
+      setNotice(`已完成 ${fileName} 的引用检查：${errors} 项需优先核对，${warnings} 项提示。原文未被改写。`)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (!/cancel|取消/i.test(message)) setNotice(`DOCX 检查失败：${message}`)
+    } finally {
+      setDocumentFileLoading(false)
+    }
+  }
+
   const chooseChartFile = async () => {
     if (mode !== 'chart' || chartFileLoading) return
     setChartFileLoading(true)
@@ -1739,7 +1923,7 @@ function IndexPage() {
 
   const runTool = () => {
     if (!input.trim()) {
-      setNotice(mode === 'analysis' ? '请先粘贴数据或选择一个数据文件。' : `请先粘贴${activeTool.title.replace('生成', '').replace('整理', '')}所需内容。`)
+      setNotice(mode === 'analysis' ? '请先粘贴数据或选择一个数据文件。' : mode === 'document-check' ? '请粘贴包含参考文献部分的全文，或上传 DOCX。' : `请先粘贴${activeTool.title.replace('生成', '').replace('整理', '')}所需内容。`)
       return
     }
 
@@ -1777,14 +1961,18 @@ function IndexPage() {
       }
     }
     if (mode === 'citation') {
-      const result = organizeCitations(input)
+      const result = parseCitationInput(input)
       setCitationData(result)
-      setNotice(`已整理 ${result.items.length} 条文献，发现 ${result.duplicates} 条重复。`)
+      setCitationFile(null)
+      setNotice(`已整理 ${result.records.length} 条记录，发现 ${result.duplicates} 条疑似重复；字段缺失会单独提示，不会自动补造。`)
     }
     if (mode === 'document-check') {
-      const result = inspectDocument(input)
+      const result = checkCitationDocument(input)
       setDocumentData(result)
-      setNotice(`检查完成：${result.duplicateSentences.length ? '发现重复句子，请重点确认。' : '暂未发现明显重复。'}`)
+      setDocumentFile(null)
+      const errors = result.issues.filter((issue) => issue.severity === 'error').length
+      const warnings = result.issues.filter((issue) => issue.severity === 'warning').length
+      setNotice(`引用对应检查完成：${errors} 项需优先核对，${warnings} 项提示。原文未被改写。`)
     }
     void createTask(activeTool.kind, aiEnabled && mode !== 'analysis' ? input.slice(0, 160) : '')
   }
@@ -1936,10 +2124,10 @@ function IndexPage() {
               <Text className='heading-subtitle'>{activeTool.description}，结果会即时显示在右侧。</Text>
             </View>
             {mode === 'chart' && <PlayfulScene />}
-            <Button className={aiEnabled ? 'ai-toggle enabled' : 'ai-toggle'} onClick={() => setAiEnabled((value) => !value)}>
+            {mode === 'document-check' ? <Text className='document-rule-badge'>规则检查 · 不调用 AI</Text> : <Button className={aiEnabled ? 'ai-toggle enabled' : 'ai-toggle'} onClick={() => setAiEnabled((value) => !value)}>
               <Text className='ai-dot'>✦</Text>
               {aiEnabled ? 'AI 已开启' : 'AI 辅助关闭'}
-            </Button>
+            </Button>}
           </View>
 
           <View className='mobile-tools'>
@@ -1955,9 +2143,9 @@ function IndexPage() {
               <View className='panel-header'>
                 <View className='panel-heading-copy'>
                   <Text className='panel-kicker'>STEP 1</Text>
-                  <Text className='panel-title'>{mode === 'analysis' ? '粘贴或上传数据' : '粘贴材料'}</Text>
+                  <Text className='panel-title'>{mode === 'analysis' ? '粘贴或上传数据' : mode === 'citation' ? '粘贴或导入题录' : mode === 'document-check' ? '粘贴全文或上传 DOCX' : '粘贴材料'}</Text>
                 </View>
-                {mode !== 'chart' && <Button className='example-button' onClick={() => { setInput(examples[mode]); if (mode === 'analysis') setAnalysisFile(null) }}>使用示例</Button>}
+                {mode !== 'chart' && <Button className='example-button' onClick={() => { setInput(examples[mode]); if (mode === 'analysis') setAnalysisFile(null); if (mode === 'citation') { setCitationFile(null); setCitationData(parseCitationInput(examples.citation)) } if (mode === 'document-check') { setDocumentFile(null); setDocumentData(null) } }}>使用示例</Button>}
               </View>
               {mode === 'chart' && <View className='analysis-file-picker chart-file-picker'>
                 <View className='analysis-file-action-row'>
@@ -1993,21 +2181,55 @@ function IndexPage() {
                   <Text className='analysis-file-size'>{formatFileSize(analysisFile.size)}</Text>
                 </View>}
               </View>}
+              {mode === 'citation' && <View className='analysis-file-picker citation-file-picker'>
+                <View className='analysis-file-action-row'>
+                  <Button className={citationFileLoading ? 'file-button is-disabled' : 'file-button'} disabled={citationFileLoading || undefined} onClick={chooseCitationFile}>{citationFileLoading ? '读取中…' : '导入引用文件'}</Button>
+                  <Text className='file-format-hint'>RIS / BibTeX / CSV / TXT</Text>
+                </View>
+                <Text className='file-local-hint'>文件只在当前设备解析。暂不联网检索文献；缺失信息需要你核对后补齐。</Text>
+                {citationFile && <View className='analysis-file-info'>
+                  <View className='analysis-file-status-row'>
+                    <Text className='analysis-file-check'>✓</Text>
+                    <View className='analysis-file-copy'>
+                      <Text className='analysis-file-name'>{citationFile.name}</Text>
+                      <Text className='analysis-file-ready'>已导入题录，可在右侧检查字段并选择输出格式</Text>
+                    </View>
+                  </View>
+                  <Text className='analysis-file-size'>{formatFileSize(citationFile.size)}</Text>
+                </View>}
+              </View>}
+              {mode === 'document-check' && <View className='analysis-file-picker document-file-picker'>
+                <View className='analysis-file-action-row'>
+                  <Button className={documentFileLoading ? 'file-button is-disabled' : 'file-button'} disabled={documentFileLoading || undefined} onClick={chooseDocumentFile}>{documentFileLoading ? '正在上传并检查…' : '选择 DOCX 检查'}</Button>
+                  <Text className='file-format-hint'>DOCX · 最大 10 MB</Text>
+                </View>
+                <Text className='file-local-hint'>DOCX 会发送到 paperT 检查服务进行规则解析，不调用 AI；粘贴的文字在本机检查。</Text>
+                {documentFile && <View className='analysis-file-info'>
+                  <View className='analysis-file-status-row'>
+                    <Text className='analysis-file-check'>✓</Text>
+                    <View className='analysis-file-copy'>
+                      <Text className='analysis-file-name'>{documentFile.name}</Text>
+                      <Text className='analysis-file-ready'>已完成正文引用与文末编号核对</Text>
+                    </View>
+                  </View>
+                  <Text className='analysis-file-size'>{formatFileSize(documentFile.size)}</Text>
+                </View>}
+              </View>}
               <View className='editor-shell'>
                 <Textarea
                   className='editor'
                   value={input}
-                  onInput={(event) => { setInput(event.detail.value); if (mode === 'analysis') setAnalysisFile(null); if (mode === 'chart') { setChartTable(null); setChartMapping(null); setChartFile(null) } }}
+                  onInput={(event) => { setInput(event.detail.value); if (mode === 'analysis') setAnalysisFile(null); if (mode === 'citation') { setCitationFile(null); setCitationData(null) } if (mode === 'document-check') { setDocumentFile(null); setDocumentData(null) } if (mode === 'chart') { setChartTable(null); setChartMapping(null); setChartFile(null) } }}
                   placeholder={placeholders[mode]}
-                  maxlength={mode === 'analysis' ? analysisMaxInputCharacters : 20000}
+                  maxlength={mode === 'analysis' || mode === 'citation' || mode === 'document-check' ? (mode === 'analysis' ? analysisMaxInputCharacters : mode === 'citation' ? citationMaxInputCharacters : documentCheckMaxInputCharacters) : 20000}
                   autoHeight={false}
                 />
               </View>
               <View className='editor-footer'>
-                <Text>{input.length.toLocaleString()} / {(mode === 'analysis' ? analysisMaxInputCharacters : 20000).toLocaleString()}</Text>
-                <Text>{mode === 'analysis' ? '文件仅在当前设备读取' : '支持直接粘贴，不上传原文'}</Text>
+                <Text>{input.length.toLocaleString()} / {(mode === 'analysis' ? analysisMaxInputCharacters : mode === 'citation' ? citationMaxInputCharacters : mode === 'document-check' ? documentCheckMaxInputCharacters : 20000).toLocaleString()}</Text>
+                <Text>{mode === 'analysis' || mode === 'citation' || mode === 'document-check' ? (mode === 'document-check' ? '粘贴内容在本机解析' : '文件仅在当前设备读取') : '支持直接粘贴，不上传原文'}</Text>
               </View>
-              <Button className='run-button' onClick={runTool}>开始{activeTool.title.replace('生成', '').replace('整理', '')} <Text>→</Text></Button>
+              {!(mode === 'document-check' && documentFile) && <Button className='run-button' onClick={runTool}>{mode === 'citation' ? '整理并检查引用' : mode === 'document-check' ? '检查引用对应关系' : `开始${activeTool.title.replace('生成', '').replace('整理', '')}`} <Text>→</Text></Button>}
             </View>
 
             <View className='panel result-panel' ref={resultPanelRef}>
@@ -2021,8 +2243,18 @@ function IndexPage() {
               {mode === 'chart' && renderChartToolbar()}
               {mode === 'chart' && !weappExpandOpen && chartStageNode}
               {mode === 'analysis' && <AnalysisResultView data={analysisData} viewState={analysisViewState} onViewStateChange={setAnalysisViewState} onNotify={setNotice} onOpenChart={openChartFromAnalysis} />}
-              {mode === 'citation' && <CitationResultView data={citationData} />}
-              {mode === 'document-check' && <DocumentResultView data={documentData} />}
+              {mode === 'citation' && <CitationResultView
+                data={citationData}
+                style={citationFormat}
+                onStyleChange={setCitationFormat}
+                onRecordChange={updateCitationRecord}
+                onAddRecord={addCitationRecord}
+                onDeleteRecord={deleteCitationRecord}
+                onRemoveDuplicates={removeCitationDuplicates}
+                onCopyOutput={copyCitationOutput}
+                onExport={exportCitationFormat}
+              />}
+              {mode === 'document-check' && <DocumentResultView data={documentData} onCopy={copyDocumentCheckReport} />}
             </View>
           </View>
 
@@ -4269,33 +4501,140 @@ function AnalysisResultView({ data, viewState, onViewStateChange, onNotify, onOp
   </View>
 }
 
-function CitationResultView({ data }: { data: CitationResult | null }) {
-  if (!data) return <EmptyResult text='生成后会在这里显示去重后的文献列表' />
-  return (
-    <View className='result-content'>
-      <View className='summary-line'><Text><Text className='summary-number'>{data.items.length}</Text> 条文献</Text><Text className={data.duplicates ? 'warning-text' : 'success-text'}>{data.duplicates ? `去重 ${data.duplicates} 条` : '未发现重复'}</Text></View>
-      <View className='citation-list'>
-        {data.items.slice(0, 6).map((item, index) => <View className='citation-item' key={`${item}-${index}`}><Text className='citation-index'>{index + 1}</Text><Text className='citation-text'>{item}</Text></View>)}
+function CitationRecordCard({ record, index, duplicateIndex, onRecordChange, onDeleteRecord }: {
+  record: CitationRecord
+  index: number
+  duplicateIndex: number
+  onRecordChange: (id: string, patch: Partial<CitationRecord>) => void
+  onDeleteRecord: (id: string) => void
+}) {
+  const [expanded, setExpanded] = useState(!record.title || !record.authors)
+  const kindLabel = citationKindOptions.find((option) => option.id === record.kind)?.label ?? '其他'
+  return <View className={record.duplicateOf ? 'citation-record duplicate' : 'citation-record'}>
+    <View className='citation-record-heading'>
+      <Text className='citation-index'>{index + 1}</Text>
+      <View className='citation-record-copy'>
+        <Text className='citation-record-title'>{record.title || '未识别题名'}</Text>
+        <Text className='citation-record-meta'>{[record.authors, record.year, record.source, kindLabel].filter(Boolean).join(' · ')}</Text>
       </View>
-      {data.warnings.length > 0 && <Text className='result-hint warning-text'>有 {data.warnings.length} 项格式提醒，建议逐条确认年份和题录完整性。</Text>}
+      <Button className='citation-edit-toggle' onClick={() => setExpanded((value) => !value)}>{expanded ? '收起' : '编辑'}</Button>
+      <Button className='citation-delete-button' onClick={() => onDeleteRecord(record.id)}>删除</Button>
+    </View>
+    {record.duplicateOf && <Text className='citation-duplicate-note'>与第 {duplicateIndex + 1} 条的 DOI 或题名信息相同，请人工确认是否删除。</Text>}
+    {expanded && <View className='citation-record-editor'>
+      <View className='citation-kind-row'>
+        {citationKindOptions.map((option) => <View className={record.kind === option.id ? 'citation-kind-chip active' : 'citation-kind-chip'} key={option.id} onClick={() => onRecordChange(record.id, { kind: option.id })}><Text>{option.label}</Text></View>)}
+      </View>
+      <View className='citation-edit-grid'>
+        <Input className='citation-edit-input citation-edit-wide' value={record.authors} placeholder='作者（多个作者用分号分隔）' onInput={(event) => onRecordChange(record.id, { authors: event.detail.value })} />
+        <Input className='citation-edit-input citation-edit-wide' value={record.title} placeholder='题名' onInput={(event) => onRecordChange(record.id, { title: event.detail.value })} />
+        <Input className='citation-edit-input' value={record.year} placeholder='年份' onInput={(event) => onRecordChange(record.id, { year: event.detail.value })} />
+        <Input className='citation-edit-input citation-edit-wide' value={record.source} placeholder='期刊、出版社或会议名称' onInput={(event) => onRecordChange(record.id, { source: event.detail.value })} />
+        <Input className='citation-edit-input' value={record.volume} placeholder='卷' onInput={(event) => onRecordChange(record.id, { volume: event.detail.value })} />
+        <Input className='citation-edit-input' value={record.issue} placeholder='期' onInput={(event) => onRecordChange(record.id, { issue: event.detail.value })} />
+        <Input className='citation-edit-input' value={record.pages} placeholder='页码' onInput={(event) => onRecordChange(record.id, { pages: event.detail.value })} />
+        <Input className='citation-edit-input citation-edit-wide' value={record.doi} placeholder='DOI（可选）' onInput={(event) => onRecordChange(record.id, { doi: event.detail.value })} />
+        <Input className='citation-edit-input citation-edit-wide' value={record.url} placeholder='网址（可选）' onInput={(event) => onRecordChange(record.id, { url: event.detail.value })} />
+      </View>
+      {record.raw && <Text className='citation-original-text'>导入内容：{record.raw}</Text>}
+    </View>}
+    {record.warnings.length > 0 && <View className='citation-warning-list'>{record.warnings.map((warning) => <Text className='citation-warning' key={warning}>! {warning}</Text>)}</View>}
+  </View>
+}
+
+function CitationResultView({
+  data,
+  style,
+  onStyleChange,
+  onRecordChange,
+  onAddRecord,
+  onDeleteRecord,
+  onRemoveDuplicates,
+  onCopyOutput,
+  onExport,
+}: {
+  data: CitationResult | null
+  style: CitationStyle
+  onStyleChange: (style: CitationStyle) => void
+  onRecordChange: (id: string, patch: Partial<CitationRecord>) => void
+  onAddRecord: () => void
+  onDeleteRecord: (id: string) => void
+  onRemoveDuplicates: () => void
+  onCopyOutput: () => void
+  onExport: (format: 'ris' | 'bibtex' | 'csv') => void
+}) {
+  if (!data) return <View className='result-content citation-empty-state'><EmptyResult text='导入或粘贴题录后，可在这里检查字段、编辑记录和导出。' /><Button className='citation-add-button' onClick={onAddRecord}>＋ 手工新增一条引用</Button></View>
+  const visibleRecords = data.records.slice(0, 40)
+  const formattedOutput = formatCitationList(data.records, style)
+  const formatName = data.inputFormat === 'ris' ? 'RIS' : data.inputFormat === 'bibtex' ? 'BibTeX' : data.inputFormat === 'csv' ? 'CSV' : '文本题录'
+  const isWeapp = Taro.getEnv() === Taro.ENV_TYPE.WEAPP
+  return (
+    <View className='result-content citation-workbench'>
+      <View className='citation-summary'>
+        <View><Text className='summary-number'>{data.records.length}</Text><Text className='citation-summary-label'> 条记录</Text></View>
+        <Text className={data.duplicates ? 'warning-text' : 'success-text'}>{data.duplicates ? `发现 ${data.duplicates} 条疑似重复` : '未发现明显重复'}</Text>
+      </View>
+      <Text className='citation-import-label'>输入类型：{formatName} · 本机处理</Text>
+      <View className='citation-actions'>
+        <Button className='citation-add-button' onClick={onAddRecord}>＋ 新增条目</Button>
+        {data.duplicates > 0 && <Button className='citation-remove-duplicates' onClick={onRemoveDuplicates}>移除重复项</Button>}
+      </View>
+      <View className='citation-format-panel'>
+        <Text className='citation-format-title'>输出格式</Text>
+        <View className='citation-format-options'>
+          <View className={style === 'gbt' ? 'citation-format-option active' : 'citation-format-option'} onClick={() => onStyleChange('gbt')}><Text>GB/T 7714—2025 基础预览</Text></View>
+          <View className={style === 'original' ? 'citation-format-option active' : 'citation-format-option'} onClick={() => onStyleChange('original')}><Text>保留原样</Text></View>
+        </View>
+        <Text className='citation-format-note'>按可识别字段生成基础格式预览。学校模板优先；缺失内容不会自动补造，请按学校要求核对。</Text>
+      </View>
+      {visibleRecords.length > 0 && <View className='citation-record-list'>
+        {visibleRecords.map((record, index) => <CitationRecordCard key={record.id} record={record} index={index} duplicateIndex={data.records.findIndex((item) => item.id === record.duplicateOf)} onRecordChange={onRecordChange} onDeleteRecord={onDeleteRecord} />)}
+        {data.records.length > visibleRecords.length && <Text className='citation-more-note'>当前显示前 {visibleRecords.length} 条；整理和导出会包含全部 {data.records.length} 条。</Text>}
+      </View>}
+      <View className='citation-output-panel'>
+        <Text className='citation-output-title'>格式预览</Text>
+        <Text className='citation-output-text'>{formattedOutput || '补充题录字段后，这里会显示格式化结果。'}</Text>
+        <View className='citation-export-actions'>
+          <Button className='citation-primary-action' onClick={onCopyOutput}>复制格式化列表</Button>
+          <Button className='citation-export-action' onClick={() => onExport('ris')}>{isWeapp ? '复制 RIS' : '下载 RIS'}</Button>
+          <Button className='citation-export-action' onClick={() => onExport('bibtex')}>{isWeapp ? '复制 BibTeX' : '下载 BibTeX'}</Button>
+          <Button className='citation-export-action' onClick={() => onExport('csv')}>{isWeapp ? '复制 CSV' : '下载 CSV'}</Button>
+        </View>
+      </View>
+      <Text className='result-hint'>引用格式仅按已提供字段排版，不代表文献已核验或真实存在。原文和题录保存在本机；本工具不会联网找来源。</Text>
     </View>
   )
 }
 
-function DocumentResultView({ data }: { data: DocumentResult | null }) {
-  if (!data) return <EmptyResult text='生成后会在这里显示文档检查结果' />
+function DocumentResultView({ data, onCopy }: { data: DocumentResult | null; onCopy: () => void }) {
+  if (!data) return <EmptyResult text='粘贴包含参考文献部分的正文，或上传 DOCX，检查引用编号能否对应到文末条目。' />
+  const errors = data.issues.filter((issue) => issue.severity === 'error').length
+  const warnings = data.issues.filter((issue) => issue.severity === 'warning').length
+  const information = data.issues.filter((issue) => issue.severity === 'info').length
   return (
-    <View className='result-content'>
+    <View className='result-content document-check-result'>
+      {data.sourceName && <Text className='document-source-name'>文件：{data.sourceName}</Text>}
       <View className='metrics document-metrics'>
-        <View className='metric'><Text className='metric-label'>字符数</Text><Text className='metric-value'>{data.characters}</Text></View>
-        <View className='metric'><Text className='metric-label'>段落</Text><Text className='metric-value'>{data.paragraphs}</Text></View>
-        <View className='metric'><Text className='metric-label'>引用标记</Text><Text className='metric-value'>{data.citations}</Text></View>
+        <View className='metric'><Text className='metric-label'>引用标记</Text><Text className='metric-value'>{data.citationOccurrences}</Text></View>
+        <View className='metric'><Text className='metric-label'>不同编号</Text><Text className='metric-value'>{data.citedNumbers.length}</Text></View>
+        <View className='metric'><Text className='metric-label'>文末条目</Text><Text className='metric-value'>{data.referenceEntryCount}</Text></View>
       </View>
-      <View className={data.duplicateSentences.length || data.unclosedBrackets ? 'check-line warning-line' : 'check-line'}>
-        <Text className='check-icon'>{data.duplicateSentences.length || data.unclosedBrackets ? '!' : '✓'}</Text>
-        <Text>{data.duplicateSentences.length ? `发现 ${data.duplicateSentences.length} 处重复句子` : data.unclosedBrackets ? '括号可能没有成对闭合' : '暂未发现明显重复或括号问题'}</Text>
+      <View className={errors || warnings ? 'document-check-summary has-issues' : 'document-check-summary'}>
+        <Text className='document-check-summary-title'>{errors || warnings ? '请先核对以下提示' : information ? '有一些提醒供你确认' : data.referenceSectionFound ? '未发现明显编号对应问题' : '当前结果不完整'}</Text>
+        <Text className='document-check-summary-counts'>{errors} 项需优先核对 · {warnings} 项警告 · {information} 项提醒</Text>
       </View>
-      <Text className='result-hint'>基础检查不会替代正式查重，适合在提交前做快速自检。</Text>
+      {data.issues.length > 0 && <View className='document-issue-list'>
+        {data.issues.map((issue, index) => <View className={`document-issue ${issue.severity}`} key={`${issue.code}-${issue.referenceNumber ?? ''}-${issue.paragraph ?? ''}-${index}`}>
+          <View className='document-issue-heading'>
+            <Text className='document-issue-label'>{documentIssueLabel(issue.code)}</Text>
+            {issue.paragraph && <Text className='document-issue-location'>第 {issue.paragraph} {data.sourceName ? '段' : '行'}</Text>}
+          </View>
+          <Text className='document-issue-message'>{issue.message}</Text>
+          {issue.excerpt && <Text className='document-issue-excerpt'>{issue.excerpt}</Text>}
+        </View>)}
+      </View>}
+      <Button className='document-report-button' onClick={onCopy}>导出 / 复制检查清单</Button>
+      <Text className='result-hint'>当前支持顺序编码制的数字引用（如 [1]、[1,3]、[2–4]）；文末编号需是正文文字，Word 自动编号或自定义列表可能无法识别。段落号供定位线索；不会修改原文，也不判断文献真实性或引用内容是否支持正文。脚注、尾注和作者—年份制暂未纳入。</Text>
     </View>
   )
 }

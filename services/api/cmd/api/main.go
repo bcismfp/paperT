@@ -8,6 +8,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -44,15 +46,27 @@ var allowedKinds = map[string]struct{}{
 	"document-check": {}, "literature-search": {}, "source-compare": {},
 }
 
+const maxCitationUploadBytes = 11 * 1024 * 1024
+
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	store := &taskStore{tasks: make(map[string]task)}
 	router := chi.NewRouter()
 	router.Use(corsMiddleware)
+	workerURL := os.Getenv("PAPERT_WORKER_URL")
+	if workerURL == "" {
+		workerURL = "http://127.0.0.1:8090"
+	}
+	workerTarget, err := url.Parse(workerURL)
+	if err != nil || workerTarget.Scheme == "" || workerTarget.Host == "" {
+		logger.Error("invalid worker URL", "url", workerURL)
+		os.Exit(1)
+	}
 	router.Get("/healthz", healthHandler)
 	router.Get("/api/v1/tasks", store.list)
 	router.Post("/api/v1/tasks", store.create)
 	router.Get("/api/v1/tasks/{id}", store.get)
+	router.Post("/api/v1/citation-check", citationCheckProxy(workerTarget, logger))
 
 	addr := os.Getenv("PAPERT_API_ADDR")
 	if addr == "" {
@@ -75,6 +89,21 @@ func main() {
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.Error("server stopped", "error", err)
 		os.Exit(1)
+	}
+}
+
+func citationCheckProxy(target *url.URL, logger *slog.Logger) http.HandlerFunc {
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, err error) {
+		logger.Warn("citation check worker unavailable", "error", err)
+		writeError(w, http.StatusBadGateway, "文档检查服务暂不可用，请确认 Worker 已启动后重试。")
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength > maxCitationUploadBytes {
+			writeError(w, http.StatusRequestEntityTooLarge, "DOCX 文件不能大于 10 MB。")
+			return
+		}
+		proxy.ServeHTTP(w, r)
 	}
 }
 

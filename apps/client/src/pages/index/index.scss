@@ -4079,6 +4079,231 @@
   text-overflow: ellipsis;
 }
 
+.citation-empty-state > .empty-result { margin-bottom: 12px; }
+
+.citation-file-picker { margin-bottom: 12px; }
+
+.citation-workbench { min-width: 0; }
+
+.citation-summary {
+  display: flex;
+  margin-bottom: 5px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: #52627a;
+  font-size: 13px;
+}
+
+.citation-summary-label,
+.citation-import-label { color: #718096; font-size: 12px; }
+
+.citation-import-label { display: block; margin-bottom: 12px; }
+
+.citation-actions,
+.citation-export-actions,
+.citation-format-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.citation-add-button,
+.citation-remove-duplicates,
+.citation-delete-button,
+.citation-primary-action,
+.citation-export-action {
+  width: auto !important;
+  min-width: 0 !important;
+  height: auto !important;
+  margin: 0 !important;
+  padding: 7px 10px !important;
+  border: 1px solid #dbe5f2 !important;
+  border-radius: 8px !important;
+  background: #fff !important;
+  color: #355170 !important;
+  font-size: 12px !important;
+  line-height: 1.35 !important;
+}
+
+.citation-add-button::after,
+.citation-remove-duplicates::after,
+.citation-delete-button::after,
+.citation-primary-action::after,
+.citation-export-action::after { border: 0 !important; }
+
+.citation-primary-action { border-color: #2563eb !important; background: #2563eb !important; color: #fff !important; }
+
+.citation-remove-duplicates { border-color: #f1d9b2 !important; background: #fff9ef !important; color: #9a6419 !important; }
+
+.citation-delete-button { padding: 5px 8px !important; color: #9a5360 !important; }
+
+.citation-format-panel,
+.citation-output-panel {
+  margin-top: 14px;
+  padding: 13px;
+  border: 1px solid #e5ebf3;
+  border-radius: 11px;
+  background: #f8faff;
+}
+
+.citation-format-title,
+.citation-output-title { display: block; margin-bottom: 9px; color: #32445f; font-size: 13px; font-weight: 700; }
+
+.citation-format-option {
+  padding: 7px 10px;
+  border: 1px solid #dbe5f2;
+  border-radius: 999px;
+  background: #fff;
+  color: #67778f;
+  font-size: 12px;
+}
+
+.citation-format-option.active { border-color: #8db4ff; background: #edf4ff; color: #2458a8; }
+
+.citation-format-note,
+.citation-more-note { display: block; margin-top: 9px; color: #7c8aa0; font-size: 11px; line-height: 1.55; }
+
+.citation-record-list { margin-top: 13px; }
+
+.citation-record {
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid #e3eaf3;
+  border-radius: 11px;
+  background: #fff;
+}
+
+.citation-record.duplicate { border-color: #f0d8ac; background: #fffdf8; }
+
+.citation-record-heading { display: flex; min-width: 0; align-items: center; gap: 8px; }
+
+.citation-record-copy { flex: 1; min-width: 0; }
+
+.citation-record-title { display: block; overflow: hidden; color: #33445c; font-size: 13px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+
+.citation-record-meta { display: block; overflow: hidden; margin-top: 3px; color: #8491a3; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+
+.citation-edit-toggle { width: auto !important; min-width: 0 !important; height: auto !important; margin: 0 !important; padding: 5px 8px !important; border: 1px solid #dbe5f2 !important; border-radius: 7px !important; background: #f7faff !important; color: #40628e !important; font-size: 11px !important; line-height: 1.35 !important; }
+
+.citation-edit-toggle::after { border: 0 !important; }
+
+.citation-duplicate-note { display: block; margin-top: 8px; color: #976318; font-size: 11px; line-height: 1.5; }
+
+.citation-kind-row { display: flex; flex-wrap: wrap; margin: 9px 0; gap: 5px; }
+
+.citation-kind-chip { padding: 4px 8px; border: 1px solid #e1e8f1; border-radius: 999px; color: #77869b; font-size: 10px; }
+
+.citation-kind-chip.active { border-color: #aac6f5; background: #eef5ff; color: #285ca5; }
+
+.citation-edit-grid { display: flex; flex-wrap: wrap; gap: 7px; }
+
+.citation-edit-input {
+  box-sizing: border-box;
+  flex: 1 1 calc(50% - 7px);
+  min-width: 105px;
+  height: 36px;
+  padding: 0 9px;
+  border: 1px solid #e0e7f0;
+  border-radius: 7px;
+  background: #fbfcfe;
+  color: #34445a;
+  font-size: 12px;
+  line-height: 36px;
+}
+
+.citation-edit-input.citation-edit-wide { flex-basis: 100%; }
+
+.citation-warning-list { display: flex; flex-wrap: wrap; margin-top: 8px; gap: 5px; }
+
+.citation-warning { padding: 3px 6px; border-radius: 5px; background: #fff5e5; color: #9a6b25; font-size: 10px; }
+
+.citation-original-text { display: block; overflow: hidden; margin-top: 8px; color: #8793a5; font-size: 10px; line-height: 1.5; text-overflow: ellipsis; }
+
+.citation-output-panel { background: #f5f8fc; }
+
+.citation-output-text { display: block; max-height: 240px; overflow: auto; color: #46576d; font-family: inherit; font-size: 11px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
+
+.citation-export-actions { margin-top: 11px; }
+
+.document-file-picker { margin-bottom: 12px; }
+
+.document-rule-badge {
+  flex: 0 0 auto;
+  padding: 7px 10px;
+  border: 1px solid #d9e8df;
+  border-radius: 999px;
+  background: #f4faf6;
+  color: #437a5b;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.document-check-result { min-width: 0; }
+
+.document-source-name { display: block; margin-bottom: 8px; color: #718096; font-size: 11px; }
+
+.document-check-summary {
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid #cfe9dc;
+  border-radius: 10px;
+  background: #f1fbf5;
+}
+
+.document-check-summary.has-issues {
+  border-color: #f0dfbf;
+  background: #fffaf0;
+}
+
+.document-check-summary-title,
+.document-check-summary-counts,
+.document-issue-label,
+.document-issue-location,
+.document-issue-message,
+.document-issue-excerpt { display: block; }
+
+.document-check-summary-title { color: #28754e; font-size: 13px; font-weight: 700; }
+.document-check-summary.has-issues .document-check-summary-title { color: #89621f; }
+.document-check-summary-counts { margin-top: 4px; color: #768398; font-size: 11px; }
+
+.document-issue-list { display: grid; gap: 8px; }
+
+.document-issue {
+  padding: 10px 11px;
+  border: 1px solid #eadfca;
+  border-radius: 9px;
+  background: #fffdf8;
+}
+
+.document-issue.error { border-color: #efd2d2; background: #fff8f8; }
+.document-issue.info { border-color: #dde6f0; background: #f9fbfd; }
+
+.document-issue-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.document-issue-label { color: #9a6c25; font-size: 11px; font-weight: 700; }
+.document-issue.error .document-issue-label { color: #ad4e55; }
+.document-issue.info .document-issue-label { color: #60728a; }
+.document-issue-location { flex: 0 0 auto; color: #8793a3; font-size: 10px; }
+.document-issue-message { margin-top: 5px; color: #45556b; font-size: 12px; line-height: 1.55; }
+.document-issue-excerpt { margin-top: 5px; padding-top: 5px; border-top: 1px solid #edf0f4; color: #7d8999; font-size: 10px; line-height: 1.5; }
+
+.document-report-button {
+  width: auto !important;
+  min-width: 0 !important;
+  height: auto !important;
+  margin: 12px 0 0 !important;
+  padding: 8px 11px !important;
+  border: 1px solid #dbe5f2 !important;
+  border-radius: 8px !important;
+  background: #fff !important;
+  color: #355170 !important;
+  font-size: 12px !important;
+  line-height: 1.35 !important;
+}
+
+.document-report-button::after { border: 0 !important; }
+
 .check-line {
   padding: 14px;
   border-radius: 11px;
